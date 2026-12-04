@@ -1,0 +1,6 @@
+# The host contract job's one extra dependency (.github/workflows/ci.yml): Kiro Crew
+# from its public source at the merge that publishes App Kit level 46
+# (kirodotdev/KiroCrew#45495), the level backend/_host.py requires. The backend
+# imports none of it at module level; it reaches the host only through the backend
+# SDK lookups in backend/_host.py.
+kirocrew @ https://github.com/kirodotdev/KiroCrew/archive/a292e9a7d266333d3f2a96fa6ff8d09ebe8fecc6.tar.gz

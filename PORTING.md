@@ -43,50 +43,58 @@ a change here.
 |---|---|---|
 | `"backend": {"entryPoint": "kiro_crew.apps.builtins.file_explorer.server"}` (`app.json:45`) | `"entryPoint": "backend/server.py"` | A module-style entry resolves only inside the Kiro Crew package (`apps/manifest.py` `is_module_style_entry_point`, `apps/backend.py:450-459` `shipped_builtin_module_path`). A file entry inside the app's own tree is the external form. |
 | A spawned backend | Still a spawned backend, **not** `backend.hooks` | Deliberate. The launcher wraps every app backend in the OS sandbox and the cgroup ceiling at spawn (`apps/backend.py:1228`, `:1254`), so a file browser that runs as its own process keeps the credential-home masks under it. In-gateway hooks would run the same reads inside the gateway process with no OS fence at all. It also keeps the proxy path, and therefore `permissions.api`, identical to the built-in's, so adoption is not a grant change. The App Kit level-1 seams (`ctx.require_owner`, `ctx.embed`, `ctx.sdk_level`) are hook-context members and have no consumer in a spawned backend; the app is read-only, so it has no write to gate. |
-| `from kiro_crew... import ...` at module top (`server.py:49-61`) | One feature-detected host bridge (`backend/server.py:54-243`) | See [Host bridge](#host-bridge-private-kiro-crew-imports). |
+| `from kiro_crew... import ...` at module top (`server.py:49-61`) | One module, `backend/_host.py`, that names only the public backend SDK (`kiro_crew.apps.backend_sdk`) and looks it up by name | See [Host bridge](#host-bridge-the-public-backend-sdk). |
+| `verify_proxy_request` (`kiro_crew.apps.proxy_auth`) on the v1 `X-KiroCrew-Proxy` header | `backend/proxy_signature.py`: the v2 `X-KiroCrew-Proxy-V2` signature and its `X-KiroCrew-Proxy-Nonce`, checked with the standard library from the documented wire contract, each nonce accepted once | No host module but the backend SDK is named, and a copy of a signed request sent again inside its 60-second window is refused, which the v1 header could not tell. Every gateway that has the backend SDK at level 46 sends both headers. |
 | `platform_compat.IS_POSIX`, `strip_extended_length_prefix`, `tcc_protected_dirs_for_walk` (`server.py:49`) | `_Platform` (`backend/server.py:207-243`) | Three small pure helpers, re-stated with the same behaviour rather than imported. |
-| `boot_platform(KiroCrewConfig.load())` in `main()` (`server.py:1387-1393`) | `_boot_host_platform()` | Same call when the host has it; skipped (and reported) when it does not, which can only happen on a host that has no sandbox wrapper this backend could use either. |
-| `sel().log_api_access(..., source="builtin-app")` (`server.py:485-491`) | `source="app"` | This copy is an installed app; it says so, using the source the host's own app audit SDK writes (`apps/audit_sdk.py:99`). |
+| `boot_platform(KiroCrewConfig.load())` in `main()` (`server.py:1387-1393`) | No boot call | The backend SDK resolves the platform context its sandbox and audit names read on their first use (App Kit level 21). |
+| `sel().log_api_access(caller="file-explorer", ..., source="builtin-app")` (`server.py:485-491`) | `audit_log().record(operation, outcome, resources=...)` | The backend SDK's writer: the row is attributed `app:file-explorer`, the operation is `file-explorer.<operation>`, the source is `app` and every field is redacted. This copy is an installed app, so it does not claim to be a built-in. |
+| `safe_read_file_bytes` / `safe_read_prefix` | `read_bytes_nofollow` / `read_prefix_nofollow` | The gateway's no-follow reads also refuse a hardlinked file, so a hardlink to a file outside the folder a person browses shows **access denied** instead of its bytes. That is the tightening the campaign ruling M1 accepted for this app. |
 | `/health` | Adds `hostGaps: []` | Names any host capability this process could not import, so an operator can see why something is refused. |
 | `/health` `version` hard-coded as `"0.2.1"` (`server.py:1042`) | Read once from this repository's `app.json` (`null` if it cannot be read) | The probe names the release that is installed. The built-in's literal never moved with its manifest, so here it read `0.2.1` on a `1.0.2` install. Nothing in Kiro Crew reads the field. |
 | `iconUrl` / `heroImage*` as absolute `/app-assets/...` SVGs (`app.json:49-53`) | `iconPath` / `heroImage*` / `screenshots` as repo-relative PNGs under `assets/` | A registry app's art is repo-relative, and the catalog's publish step refuses SVG for a non-builtin source. The PNGs were rendered from the built-in SVGs (the icon at 512×512 on an opaque tile with its `--ico-a` / `--ico-b` tokens resolved to fixed amber tones; heroes at 1200×675; detail banners at 1200×288). The original SVGs are kept beside them. The store screenshot is the README's light hero. |
-| `ui.pages` `[{"route": "/file-explorer", "icon": "FolderTree"}]`, page compiled into the dashboard (`app.json:35-42`, `website/src/apps/builtinRegistry.ts:55`) | `ui.entry: "dist/index.mjs"` (a committed ESM bundle built from `ui/src/`), `ui.pages` `[{"route": "/apps/file-explorer", "label": "Files"}]`, no `icon` | An installed app ships its page as a bundle AppHost loads. The legacy `/file-explorer` route, nav id and `FolderTree` glyph of an ADOPTED record come from Kiro Crew's adoption pin (`legacyNav`), never from this manifest, so a fresh install cannot claim them. |
+| `ui.pages` `[{"route": "/file-explorer", "icon": "FolderTree"}]`, page compiled into the dashboard (`app.json:35-42`, `website/src/apps/builtinRegistry.ts:55`) | `ui.entry: "dist/index.mjs"` (a committed ESM bundle built from `ui/src/`), `ui.pages` `[{"route": "/apps/file-explorer", "label": "Files", "opensPathParam": "path"}]`, no `icon` | An installed app ships its page as a bundle AppHost loads. The legacy `/file-explorer` route, nav id and `FolderTree` glyph of an ADOPTED record come from Kiro Crew's adoption pin (`legacyNav`), never from this manifest, so a fresh install cannot claim them. `opensPathParam` (App Kit level 21, since 1.0.3) is the query parameter the page reads a path from, which the built-in declared in Kiro Crew's own page registry: the file viewer's **Open in Files** finds the page through it, at `/apps/file-explorer` or an adopted record's legacy route. |
 | App Store copy keys in the dashboard catalogs (`apps.fileExplorer.manifest.*`) | `l10n` block in `app.json`, one entry per shipped non-English locale | The listing copy travels with the app. It is the `manifest` subtree of `ui/i18n/<locale>.json`, kept equal by a test. |
 | No `minKiroCrewVersion` | `"minKiroCrewVersion": "0.12.0"` | The first Kiro Crew whose dashboard reads `l10n` and whose adoption can carry this record. The page itself uses only names every earlier App SDK exports. |
 
-## Host bridge: private Kiro Crew imports
+## Host bridge: the public backend SDK
 
 The backend runs under the gateway's own interpreter (it has no
-`requirements.txt`, so no app venv is made), so it can import the host's own
+`requirements.txt`, so no app venv is made), so it can use the host's own
 security code instead of copying it, which would drift from the policy every
-other Kiro Crew surface enforces. None of these is a published App Kit surface
-for a spawned backend yet. Each import is therefore feature-detected
-(`try`/`except`), and a missing one never widens access.
-`tests/test_host_bridge.py` pins the exact list, that each is guarded, and the
-behaviour both with no `kiro_crew` at all and with a stand-in one.
+other Kiro Crew surface enforces. Since 1.0.3 it reaches that code only through
+Kiro Crew's public backend SDK, `kiro_crew.apps.backend_sdk` (App Kit
+`api-reference.md`, "Backend SDK"), named once in `backend/_host.py` and looked
+up by that name. Every name it takes was published by App Kit level 46 at the
+latest, and an SDK that is absent or reports a lower level counts as providing
+none of them. A missing name never widens access. `tests/test_no_host_imports.py`
+pins the list, each name's level, and that no other module names `kiro_crew`;
+`tests/test_host_bridge.py` pins the behaviour with no host, an older host, a
+host missing one name and a host with every name.
 
-| Built-in import | Use | Without it |
-|---|---|---|
-| `kiro_crew.apps.proxy_auth.verify_proxy_request` | The gateway's signature on every proxied request (CWE-306) | Every route but `/health` answers 401. (This one IS public: App Kit `api-reference.md`, "Proxy Authentication".) |
-| `kiro_crew.security.is_sensitive_path` | The shared credential fence, on every resolved path | Every path is treated as sensitive: 403 |
-| `kiro_crew.hooks.safe_read_file_bytes` | The link-safe, descriptor-checked read behind image previews and the in-process search | Every read is refused: 403 |
-| `kiro_crew.hooks.{safe_read_prefix, FileTooLargeError}` | The same read, stopped after N bytes: the binary sniff and the text preview, so a file past the host's 50 MB whole-file cap still previews; and the error that cap raises, which the in-process search skips | Every text read is refused: 403 (`safe_read_prefix`) |
-| `kiro_crew.github_runner.validate_provider_executable` | The provenance check the host's own file search runs on the `rg` it finds on `$PATH`, which can reach a tree the agent writes | No `rg` is run: search uses the in-process engine (`executable_provenance`) |
-| `kiro_crew.sandbox.{wrap_argv, cgroup_scope_argv, run_limited, SandboxUnavailableError}` | Sandbox and cgroup wrapping for the `git` and `rg` children | `git` is never run: `/git-status` answers the built-in's typed 503 `sandbox_unavailable`; search uses the in-process engine |
-| `kiro_crew.sel.sel` | The security event log | The audit line goes to this process's own log |
-| `kiro_crew.platform.boot_platform`, `kiro_crew.config.loader.KiroCrewConfig` | The platform context the sandbox wrapper reads | Skipped and reported (`platform_boot`) |
+| Built-in import | Backend SDK name (level) | Use | Without it |
+|---|---|---|---|
+| `kiro_crew.security.is_sensitive_path` | `is_sensitive_path` (7) | The shared credential fence, on every resolved path | Every path is treated as sensitive: 403 |
+| `kiro_crew.hooks.safe_read_file_bytes` | `read_bytes_nofollow` (7) | The link-safe, descriptor-checked read behind image previews and the in-process search; it also refuses a hardlinked file | Every read is refused: 403 |
+| `kiro_crew.hooks.{safe_read_prefix, FileTooLargeError}` | `read_prefix_nofollow` (46), `FileTooLargeError` (7) | The same read, stopped after N bytes: the binary sniff and the text preview, so a file past the host's 50 MB whole-file cap still previews; and the error that cap raises, which the in-process search skips | Every text read is refused: 403 |
+| `kiro_crew.github_runner.validate_provider_executable` | `vetted_executable` (46) | The provenance check the host's own file search runs on the `rg` it finds on `PATH`, which can reach a tree the agent writes | No `rg` is run: search uses the in-process engine |
+| `kiro_crew.sandbox.{wrap_argv, cgroup_scope_argv, run_limited, SandboxUnavailableError}` | `run_sandboxed`, `SandboxUnavailableError` (7) | The OS sandbox (the `standard` tier), the scrubbed environment and the cgroup ceiling for the `git` and `rg` children | `git` is never run: `/git-status` answers the built-in's typed 503 `sandbox_unavailable`; search uses the in-process engine |
+| `kiro_crew.sel.sel` | `audit_log` (7) | The security event log, attributed to this app | The audit line goes to this process's own log |
+| `kiro_crew.platform.boot_platform`, `kiro_crew.config.loader.KiroCrewConfig` | none | The platform context the sandbox reads | Not needed: the SDK resolves it |
+| `kiro_crew.apps.proxy_auth.verify_proxy_request` | none | The gateway's signature on every proxied request (CWE-306) | Checked here, `backend/proxy_signature.py` (see above). Without the secret every route but `/health` answers 401 |
+
+`/health` reports any name it could not take as `hostGaps`.
+
+CI's host contract job installs Kiro Crew at the merge that publishes level 46
+(`tests/requirements-host.txt`) and holds the backend to it: each name is
+published at the level pinned, the gateway's own signer passes this app's proxy
+check, and a hardlinked file reads as access denied.
 
 ## Remaining gaps
 
-1. **A public backend seam for spawned app processes.** The private imports
-   above (`backend/server.py:103-186`, `:189-204`) are a Kiro Crew change away
-   from being a published module, for example `kiro_crew.apps.sdk.backend` with
-   `is_sensitive_path`, `safe_read`, `safe_read_prefix`, `vetted_executable`,
-   `sandboxed_run` and `audit`. Until then a
-   release that moves one of them makes this app refuse that capability (closed,
-   reported in `/health`), not break open. Kiro Crew's `dashboard/handlers/files.py:867-882`
-   comment and `security/paths_lists.py:1226` name this app as a reader; they need
-   wording that does not.
+1. **A public backend seam for spawned app processes.** Closed in 1.0.3: the
+   backend reaches the host only through the backend SDK at App Kit level 46
+   ([Host bridge](#host-bridge-the-public-backend-sdk)). Kiro Crew's own comments
+   that name this app as a reader are reworded when it deletes its copy.
 2. **Execution trust.** A built-in's spawned backend is admitted without a grant
    (`apps/backend.py:463-473`, `is_builtin_app`). This copy's backend starts only
    when the operator trusts it (`agent.apps_trusted`, or
@@ -121,14 +129,11 @@ behaviour both with no `kiro_crew` at all and with a stand-in one.
    the router, so `ui/src/lib/useDeepLinkParam.ts` reads `window.location` on
    every render and on `popstate`. A second link to an already-open page is taken
    when the host re-renders that route.
-8. **Core still imports this app's frontend.** `website/src/components/FilePathMenu.tsx:60`
-   (`parentDir`), `website/src/components/MarkdownPanelHeader.tsx:6`
-   (`FILE_EXPLORER_APP`, `FILE_EXPLORER_ROUTE`, `fileExplorerDeepLink`) and
-   `website/src/pages/chat/FileBrowserRail.tsx:2` (`useDebouncedValue`) import
-   from `website/src/apps/file-explorer/`. Those helpers must move into core (and
-   the "Open in Files" link must find the page by its installed route, which is
-   `/apps/file-explorer` for a fresh install) before that directory can leave.
-   The link builder is not carried here: this repository only reads the link.
+8. **Core still imports this app's frontend.** Closed: those helpers moved into
+   Kiro Crew's core, and its file viewer builds the **Open in Files** link from the
+   page this manifest's `opensPathParam` names (1.0.3), at whichever route the app
+   opens at. The link builder is not carried here: this repository only reads the
+   link.
 9. **Synced saved state.** Kiro Crew syncs `kc:file-explorer:state:v2` across a
    user's browsers because its ui-prefs allowlist names it
    (`website/src/lib/uiPrefs.ts:412`, `:479`), which is core hard-coding this
@@ -217,6 +222,18 @@ this copy has it too. Kiro Crew `main` commits; the issue in brackets.
 | none yet (#30739) | **Edit** on a long code file keeps the read view's height and scrolls with the panel, instead of stopping at about 25 lines (480px) with an empty panel below; a code block in chat keeps its cap | a `.mc-fe-code-file` container around a code file in `ui/src/FileViewer.tsx`, whose rule in `ui/src/styles.ts` lifts the host editor's `max-h-[480px]` utility class. It targets a host class name: should the host rename it, the cap comes back and nothing else changes |
 
 The tests each fix added are under `tests/` and `ui/tests/`.
+
+Since Kiro Crew pinned 1.0.2 (`22c0a332bd7`, kirodotdev/KiroCrew#33620), one core
+commit changed the built-in copy (`git log 22c0a332bd7..origin/main --
+src/kiro_crew/apps/builtins/file_explorer website/src/apps/file-explorer
+website/public/app-assets/file-explorer`, checked against `main` at `a292e9a7d26`):
+`7293d8d5c49` (kirodotdev/KiroCrew#44565), which builds the built-in's test URL
+queries from a mapping so a `+` in `TMPDIR` reaches the handler. It changes only
+that test file's helpers; nothing to port. The four fixes above from
+kirodotdev/KiroCrew#30177, #30445, #30505 and #32916 landed before that pin and
+were checked again against this tree for 1.0.3: `server.py` here differs from the
+built-in's only in the host bridge and the `/health` fields, and `gitBadge` and the
+six `treeNode.git_*` keys in every catalog match the built-in's.
 
 ## Verified against a real gateway
 

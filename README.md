@@ -17,10 +17,11 @@ that runs Kiro Crew as a tree, opens files in tabs, shows markdown as formatted
 text and code with colours, marks the files git sees as changed, and searches a
 whole folder for a word. It only reads: it never edits, moves or deletes a file.
 
-**Get started:** Files already comes with Kiro Crew, switched off. Open
-**Apps → Library**, choose **Show N disabled apps** (N is how many apps are
-switched off), then on the **Files** tile open the **⋯** menu and choose
-**Enable**. [Install](#install) has the details.
+**Get started:** if your Kiro Crew came with Files, it is already there,
+switched off: open **Apps → Library**, choose **Show N disabled apps** (N is how
+many apps are switched off), then on the **Files** tile open the **⋯** menu and
+choose **Enable**. Otherwise install it from **Apps → Discover**.
+[Install](#install) has the details.
 
 ## The problem it solves
 
@@ -74,7 +75,7 @@ under [How to use it](#how-to-use-it).</sub>
 
 ## Install
 
-**Today: Files comes with Kiro Crew.** Nothing needs downloading. It starts
+**If your Kiro Crew came with Files.** Nothing needs downloading. It starts
 switched off:
 
 1. In Kiro Crew, open **Apps → Library** in the left sidebar.
@@ -82,7 +83,7 @@ switched off:
 3. On the **Files** tile, open the **⋯** menu and choose **Enable**.
 4. **Files** now appears under **Apps** in the sidebar.
 
-**Coming soon: from the Kiro Crew App Store.** Once this app is listed there:
+**From the Kiro Crew App Store**, on a Kiro Crew that did not come with it:
 
 1. Open **Apps → Discover** in the left sidebar.
 2. Search for **Files** and choose **Install**.
@@ -132,7 +133,8 @@ folder in the tree to open it, and a file to read it.
 
 What it can reach: your home folder, the system's temporary folder and, on
 Linux and macOS, `/home`, `/opt` and `/workplace` where they exist. A link that
-points outside those places is refused. Sign-in folders such as `.ssh`, `.aws`,
+points outside those places is refused, and so is a file with more than one name
+on disk (a hard link), because one of its names could be outside them. Sign-in folders such as `.ssh`, `.aws`,
 `.gnupg`, `.docker` and `.kube` are hidden and cannot be opened, and inside Kiro
 Crew's own data folder only the workspace, uploads, skills, artifacts, apps,
 app-sources, workflows, pods, logs and crons folders are shown, plus each
@@ -180,6 +182,12 @@ Choose **Go to parent folder**, or type a folder inside your home folder.
 **It says “access denied: sensitive path”.**
 That file or folder holds sign-ins or keys, or is a private part of Kiro Crew's
 data folder. Files never opens those.
+
+**A file I can open elsewhere says “access denied”.**
+The file has more than one name on disk (a hard link, which some backup and
+package tools make), so Files cannot tell whether it really lives inside the
+places it can reach, and does not open it. Open the file from another program,
+or use a copy of it.
 
 **There are no git marks.**
 The folder is not a git project, git is not installed on the Kiro Crew computer,
@@ -234,7 +242,11 @@ npm test
 npm run build   # rewrites ui/dist/index.mjs; CI fails if it differs from the commit
 ```
 
-The tests need no Kiro Crew install and no network.
+The tests need no Kiro Crew install and no network. CI's host contract job also
+runs `tests/test_no_host_imports.py`, `tests/test_proxy_signature.py` and
+`tests/test_real_host.py` against the Kiro Crew pinned in
+`tests/requirements-host.txt` (`pip install -r tests/requirements-host.txt`, then
+`FE_REQUIRE_HOST=1 python -m pytest -W default <those files>`).
 
 ### Re-capture the README media
 

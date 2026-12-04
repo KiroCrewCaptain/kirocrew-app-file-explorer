@@ -112,30 +112,29 @@ class TestAddressReuseFollowsThePlatform(unittest.TestCase):
             first.server_close()
 
 
-def _sign(secret: str, ts: int, method: str, target: str, body: bytes = b"") -> str:
-    """The documented App Kit v1 proxy signature."""
+def _sign_v2(secret: str, ts: int, nonce: str, method: str, target: str, body: bytes = b"") -> str:
+    """The documented App Kit v2 proxy signature, built here from its spelled-out string."""
+    msg = f"v2:{ts}:{nonce}:{method}:{target}:{sha256(body).hexdigest()}"
+    return f"{ts}:{hmac.new(secret.encode(), msg.encode(), sha256).hexdigest()}"
+
+
+def _sign_v1(secret: str, ts: int, method: str, target: str, body: bytes = b"") -> str:
+    """The documented App Kit v1 proxy signature, which carries no nonce."""
     msg = f"{ts}:{method}:{target}:{sha256(body).hexdigest()}"
     return f"{ts}:{hmac.new(secret.encode(), msg.encode(), sha256).hexdigest()}"
 
 
-def _verify_v1(header: str, *, method: str, target: str, body: bytes) -> bool:
-    """A stand-in for the host's ``verify_proxy_request``: same signed string."""
-    secret = os.environ.get("KIROCREW_PROXY_SECRET", "")
-    try:
-        ts = int(header.split(":", 1)[0])
-    except ValueError:
-        return False
-    return bool(secret) and hmac.compare_digest(header, _sign(secret, ts, method, target, body))
-
-
 class _NoAudit:
-    def log_api_access(self, **_fields: object) -> None:
+    def record(self, operation: str, outcome: str, **_fields: object) -> None:
         pass
 
 
 class TestTheListenerRefusesUnsignedCallers(unittest.TestCase):
     """The backend listens on loopback, where any local process can connect, so
-    every route but the health probe needs the gateway's proxy signature."""
+    every route but the health probe needs the gateway's proxy signature, and a
+    signed request is served once."""
+
+    SECRET = "s3cr3t-for-tests"
 
     def setUp(self) -> None:
         import tempfile
@@ -147,11 +146,10 @@ class TestTheListenerRefusesUnsignedCallers(unittest.TestCase):
         patches = [
             patch.object(server, "ALLOWED_ROOTS", [self.tmp]),
             patch.object(server, "is_sensitive_path", lambda p: False),
-            patch.object(server, "safe_read_file_bytes", lambda raw: Path(raw).read_bytes()),
-            patch.object(server, "safe_read_prefix", lambda raw, n: Path(raw).read_bytes()[:n]),
-            patch.object(server, "verify_proxy_request", _verify_v1),
-            patch.object(server, "sel", lambda: _NoAudit()),
-            patch.dict(os.environ, {"KIROCREW_PROXY_SECRET": "s3cr3t-for-tests"}),
+            patch.object(server, "read_bytes_nofollow", lambda raw: Path(raw).read_bytes()),
+            patch.object(server, "read_prefix_nofollow", lambda raw, n: Path(raw).read_bytes()[:n]),
+            patch.object(server, "audit", lambda: _NoAudit()),
+            patch.dict(os.environ, {"KIROCREW_PROXY_SECRET": self.SECRET}),
         ]
         for p in patches:
             p.start()
@@ -168,16 +166,30 @@ class TestTheListenerRefusesUnsignedCallers(unittest.TestCase):
 
         self.addCleanup(_stop)
 
-    def _get(self, target: str, header: str | None = None) -> tuple[int, dict]:
+    def _get(self, target: str, headers: dict[str, str] | None = None) -> tuple[int, dict]:
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}{target}")
-        if header is not None:
-            req.add_header("X-KiroCrew-Proxy", header)
+        for name, value in (headers or {}).items():
+            req.add_header(name, value)
         try:
             with urllib.request.urlopen(req, timeout=10) as resp:
                 return resp.status, json.loads(resp.read())
         except urllib.error.HTTPError as exc:
             with exc:
                 return exc.code, json.loads(exc.read() or b"{}")
+
+    def _signed(self, target: str, *, secret: str | None = None, signed_for: str = "") -> dict:
+        import secrets
+        import time
+
+        nonce = secrets.token_hex(16)
+        header = _sign_v2(
+            self.SECRET if secret is None else secret,
+            int(time.time()),
+            nonce,
+            "GET",
+            signed_for or target,
+        )
+        return {"X-KiroCrew-Proxy-V2": header, "X-KiroCrew-Proxy-Nonce": nonce}
 
     def test_health_is_open_and_binds_loopback(self) -> None:
         status, body = self._get("/health")
@@ -191,27 +203,37 @@ class TestTheListenerRefusesUnsignedCallers(unittest.TestCase):
         self.assertNotIn("content", body)
 
     def test_a_forged_signature_is_refused(self) -> None:
-        import time
-
         target = f"/api/read?path={self.tmp / 'a.txt'}"
-        status, _ = self._get(target, _sign("wrong-secret", int(time.time()), "GET", target))
+        status, _ = self._get(target, self._signed(target, secret="wrong-secret"))
         self.assertEqual(status, 401)
 
     def test_a_signed_read_is_served(self) -> None:
-        import time
-
         target = f"/api/read?path={self.tmp / 'a.txt'}"
-        status, body = self._get(target, _sign("s3cr3t-for-tests", int(time.time()), "GET", target))
+        status, body = self._get(target, self._signed(target))
         self.assertEqual(status, 200)
         self.assertEqual(body["content"], "hello")
 
     def test_a_signature_for_another_target_is_refused(self) -> None:
+        target = f"/api/read?path={self.tmp / 'a.txt'}"
+        status, _ = self._get(target, self._signed(target, signed_for=f"/api/tree?path={self.tmp}"))
+        self.assertEqual(status, 401)
+
+    def test_a_signed_request_sent_again_is_refused(self) -> None:
+        """The nonce is accepted once: a copy of a signed request is not served."""
+        target = f"/api/read?path={self.tmp / 'a.txt'}"
+        headers = self._signed(target)
+        self.assertEqual(self._get(target, headers)[0], 200)
+        status, body = self._get(target, headers)
+        self.assertEqual(status, 401)
+        self.assertNotIn("content", body)
+
+    def test_the_nonceless_v1_signature_alone_is_refused(self) -> None:
+        """v1 can be replayed inside its window, so it opens no route by itself."""
         import time
 
-        signed_for = f"/api/tree?path={self.tmp}"
         target = f"/api/read?path={self.tmp / 'a.txt'}"
-        header = _sign("s3cr3t-for-tests", int(time.time()), "GET", signed_for)
-        status, _ = self._get(target, header)
+        header = _sign_v1(self.SECRET, int(time.time()), "GET", target)
+        status, _ = self._get(target, {"X-KiroCrew-Proxy": header})
         self.assertEqual(status, 401)
 
 

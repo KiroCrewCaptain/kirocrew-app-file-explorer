@@ -2,9 +2,9 @@
 
 Covers path safety, sensitive path blocking, directory listing, file reading,
 search, git status parsing, and HTTP handler routing. Ported from Kiro Crew's
-``test/test_file_explorer_app.py``; the host functions the backend imports are
-replaced by the stand-ins in ``conftest.py`` so this runs with no Kiro Crew
-installed.
+``test/test_file_explorer_app.py``; the backend SDK names the backend takes from
+the host (``backend/_host.py``) are replaced by the stand-ins in the autouse
+fixture below, so this runs with no Kiro Crew installed.
 """
 
 import json
@@ -20,10 +20,11 @@ from backend import server
 
 SandboxUnavailableError = server.SandboxUnavailableError
 
-#: The stand-in for the host's whole-file read cap (``kiro_crew.hooks.MAX_FILE_BYTES``,
-#: 50 MB there). Small, so a test can write a file past it cheaply; what is under
-#: test is how this backend behaves when the host's read refuses a file as too
-#: large, not the size of the host's cap.
+#: The stand-in for the host's whole-file read cap (the backend SDK's
+#: ``read_bytes_nofollow`` raises ``FileTooLargeError`` past 50 MB). Small, so a
+#: test can write a file past it cheaply; what is under test is how this backend
+#: behaves when the host's read refuses a file as too large, not the size of the
+#: host's cap.
 STAND_IN_READ_CAP = 64 * 1024
 
 
@@ -63,7 +64,7 @@ def tmp_tree(tmp_path):
 
 @pytest.fixture(autouse=True)
 def patch_allowed_roots(tmp_tree):
-    """Allow the tmp_path in ALLOWED_ROOTS and mock security/sel functions."""
+    """Allow the tmp_path in ALLOWED_ROOTS and stand in for the backend SDK names."""
 
     def mock_is_sensitive(path_str):
         """Check sensitive dirs by path component (excluding .kirocrew which is handled
@@ -71,12 +72,9 @@ def patch_allowed_roots(tmp_tree):
         parts = Path(path_str).parts
         return any(s in parts for s in server.SENSITIVE_DIRS)
 
-    def mock_wrap_argv(argv, mode="auto"):
-        return argv, None
-
-    def mock_safe_read(raw):
-        """The host's safe read, minus its link and descriptor checks: refuses a
-        sensitive path, returns None for an unreadable one, and raises the
+    def mock_read_nofollow(raw):
+        """The SDK's whole-file read, minus its link and descriptor checks: refuses
+        a sensitive path, returns None for an unreadable one, and raises the
         host's too-large error past the whole-file cap."""
         if mock_is_sensitive(raw):
             return None
@@ -87,8 +85,8 @@ def patch_allowed_roots(tmp_tree):
         except OSError:
             return None
 
-    def mock_safe_read_prefix(raw, n):
-        """The host's prefix read: at most ``n`` bytes, whatever the file's size."""
+    def mock_read_prefix_nofollow(raw, n):
+        """The SDK's prefix read: at most ``n`` bytes, whatever the file's size."""
         if mock_is_sensitive(raw):
             return None
         try:
@@ -101,13 +99,11 @@ def patch_allowed_roots(tmp_tree):
         with patch.object(server, "_HOME", tmp_tree):
             with patch.object(server, "is_sensitive_path", mock_is_sensitive):
                 with (
-                    patch.object(server, "safe_read_file_bytes", mock_safe_read),
-                    patch.object(server, "safe_read_prefix", mock_safe_read_prefix),
+                    patch.object(server, "read_bytes_nofollow", mock_read_nofollow),
+                    patch.object(server, "read_prefix_nofollow", mock_read_prefix_nofollow),
                 ):
-                    with patch.object(server, "sel", MagicMock()):
-                        with patch.object(server, "wrap_argv", mock_wrap_argv):
-                            with patch.object(server, "cgroup_scope_argv", lambda argv: argv):
-                                yield
+                    with patch.object(server, "audit", MagicMock()):
+                        yield
 
 
 class TestPathSafety:
@@ -542,7 +538,7 @@ class TestGitStatus:
 
     def test_git_status_parsing(self, tmp_tree):
         """Test _git_status with a mocked spawn wrapper."""
-        with patch.object(server, "run_limited") as mock_run:
+        with patch.object(server, "run_sandboxed") as mock_run:
             branch_result = MagicMock()
             branch_result.returncode = 0
             branch_result.stdout = "main\n"
@@ -558,7 +554,7 @@ class TestGitStatus:
 
     def test_git_copy_entries_handled(self, tmp_tree):
         """Test that C (copy) entries skip the source path."""
-        with patch.object(server, "run_limited") as mock_run:
+        with patch.object(server, "run_sandboxed") as mock_run:
             branch_result = MagicMock()
             branch_result.returncode = 0
             branch_result.stdout = "main\n"
@@ -617,20 +613,20 @@ class TestSearch:
             spawned.append(list(argv))
             return MagicMock(stdout="", returncode=1)
 
-        monkeypatch.setattr(server, "run_limited", fake_run)
+        monkeypatch.setattr(server, "run_sandboxed", fake_run)
         checked: list = []
 
-        def host_provenance_check(candidate, **_kwargs):
+        def host_provenance_check(candidate):
             # The host's rule this case leans on: a binary inside the agent's
-            # checkout (KIROCREW_PROJECT_DIR) is refused.
+            # checkout (KIROCREW_PROJECT_DIR) is refused, answered as None.
             checked.append(candidate)
             if Path(candidate).resolve().is_relative_to(
                 Path(os.environ["KIROCREW_PROJECT_DIR"]).resolve()
             ):
-                raise ValueError("inside the agent checkout")
+                return None
             return candidate
 
-        monkeypatch.setattr(server, "validate_provider_executable", host_provenance_check)
+        monkeypatch.setattr(server, "vetted_executable", host_provenance_check)
 
         results = server._search(tmp_tree, "hello", "", "")
 
@@ -647,8 +643,7 @@ class TestSearch:
             calls.append((list(argv), kwargs))
             return MagicMock(stdout="", returncode=1)
 
-        monkeypatch.setattr(server, "cgroup_scope_argv", lambda argv: argv)
-        monkeypatch.setattr(server, "run_limited", fake_run)
+        monkeypatch.setattr(server, "run_sandboxed", fake_run)
         monkeypatch.setattr(server, "_rg_executable", lambda: "/usr/bin/rg")
 
         server._search(tmp_tree, "s3cret-needle", "", "")
@@ -667,7 +662,7 @@ class TestSearch:
         degradation it already applies to OSError -- instead of letting
         SandboxUnavailableError (a RuntimeError) escape and 500 the route."""
 
-        def _no_backend(argv, mode="auto"):
+        def _no_backend(argv, **_kwargs):
             raise SandboxUnavailableError(
                 "Sandbox backend unavailable and allow_unsandboxed_exec is not set.",
                 kind="no_backend",
@@ -675,7 +670,10 @@ class TestSearch:
                 remedy="enable_user_namespaces",
             )
 
-        with patch.object(server, "wrap_argv", _no_backend):
+        with (
+            patch.object(server, "_rg_executable", lambda: "/usr/bin/rg"),
+            patch.object(server, "run_sandboxed", _no_backend),
+        ):
             results = server._search(tmp_tree, "hello", "", "")
         assert len(results) == 1
         assert results[0]["file"].endswith("file.txt")
@@ -741,8 +739,7 @@ class TestSearchTccPruning:
         with (
             patch.object(server.platform_compat, "IS_MACOS", True),
             self._home_ctx(home),
-            patch.object(server, "cgroup_scope_argv", lambda argv: argv),
-            patch.object(server, "run_limited", fake_run),
+            patch.object(server, "run_sandboxed", fake_run),
         ):
             server._search_rg(root, "needle", "", "", "rg")
         return captured["cmd"]
@@ -762,21 +759,20 @@ class TestSearchTccPruning:
 
 
 class TestSelAudit:
-    def test_sel_audit_calls_sel(self, tmp_tree):
-        mock_sel_instance = MagicMock()
-        mock_sel = MagicMock(return_value=mock_sel_instance)
-        with patch.object(server, "sel", mock_sel):
+    def test_sel_audit_writes_one_row_through_the_host_writer(self, tmp_tree):
+        writer = MagicMock()
+        with patch.object(server, "audit", MagicMock(return_value=writer)):
             server._sel_audit("file_read", "/tmp/test")
-            mock_sel_instance.log_api_access.assert_called_once()
+        writer.record.assert_called_once_with("file_read", "granted", resources="/tmp/test")
 
-    def test_an_installed_copy_does_not_claim_to_be_a_built_in(self, tmp_tree):
-        mock_sel_instance = MagicMock()
-        with patch.object(server, "sel", MagicMock(return_value=mock_sel_instance)):
+    def test_a_denial_is_recorded_as_denied(self, tmp_tree):
+        """The host's writer (``audit_log``) attributes the row to this app as
+        ``app:file-explorer`` with source ``app``: an installed copy does not claim
+        to be a built-in, and the verdict is the one this backend chose."""
+        writer = MagicMock()
+        with patch.object(server, "audit", MagicMock(return_value=writer)):
             server._sel_audit("file_read", "/tmp/test", outcome="denied")
-        fields = mock_sel_instance.log_api_access.call_args.kwargs
-        assert fields["caller"] == "file-explorer"
-        assert fields["source"] == "app"
-        assert fields["outcome"] == "denied"
+        writer.record.assert_called_once_with("file_read", "denied", resources="/tmp/test")
 
 
 class TestHTTPHandler:
@@ -868,7 +864,7 @@ class TestHTTPHandler:
 
     def test_git_status_sandbox_unavailable(self, tmp_tree):
         """No sandbox backend (``unshare`` EPERM) and
-        ``agent.sandbox_allow_unsandboxed_exec`` unset: wrap_argv raises
+        ``agent.sandbox_allow_unsandboxed_exec`` unset: the sandboxed run raises
         SandboxUnavailableError, which subclasses RuntimeError -- neither of
         _git_status's ``except (OSError, subprocess.TimeoutExpired)`` clauses
         catches it, so the route died as a bare 500 and the Files view showed
@@ -876,7 +872,7 @@ class TestHTTPHandler:
         for this exact condition: a machine-readable code plus the probe
         detail and remedy the exception itself carries."""
 
-        def _no_backend(argv, mode="auto"):
+        def _no_backend(argv, **_kwargs):
             raise SandboxUnavailableError(
                 "Sandbox backend unavailable and allow_unsandboxed_exec is not set.",
                 kind="no_backend",
@@ -884,7 +880,7 @@ class TestHTTPHandler:
                 remedy="enable_user_namespaces",
             )
 
-        with patch.object(server, "wrap_argv", _no_backend):
+        with patch.object(server, "run_sandboxed", _no_backend):
             responses = self._make_request(f"/git-status?path={tmp_tree}")
         assert len(responses) == 1
         code, body = responses[0]
@@ -904,7 +900,7 @@ class TestHTTPHandler:
         real_which = server.shutil.which
 
         def refuse(path):
-            raise ValueError("not a vetted install")
+            return None  # the host's provenance check refused it
 
         with (
             patch.object(
@@ -912,7 +908,7 @@ class TestHTTPHandler:
                 "which",
                 lambda name, *a, **k: "/planted/rg" if name == "rg" else real_which(name, *a, **k),
             ),
-            patch.object(server, "validate_provider_executable", refuse),
+            patch.object(server, "vetted_executable", refuse),
         ):
             for q in ("hello", ""):
                 responses = self._make_request(f"/search?path={tmp_tree}&q={q}")
@@ -1084,7 +1080,7 @@ class TestHTTPHandler:
         handler.headers = {}
         responses: list = []
         handler._json = lambda code, payload: responses.append((code, payload))
-        with patch.object(server, "verify_proxy_request", lambda *a, **k: True):
+        with patch.object(server.proxy_signature, "verify", lambda *a, **k: True):
             handler.do_GET()
         assert len(responses) == 1
         code, body = responses[0]
@@ -1311,17 +1307,17 @@ class TestAutoSdeRound1Findings:
         must appear and both must be negated."""
         captured: dict = {}
 
-        def fake_wrap(cmd):
+        def fake_run(cmd, **_kwargs):
             captured["cmd"] = list(cmd)
             raise FileNotFoundError("intercepted before spawn")
 
-        with patch.object(server, "wrap_argv", side_effect=fake_wrap):
+        with patch.object(server, "run_sandboxed", side_effect=fake_run):
             try:
                 server._search_rg(tmp_tree, "needle", "", "", "rg")
             except Exception:
                 pass
         cmd = captured.get("cmd")
-        assert cmd, "wrap_argv never called — _search_rg did not build an rg command"
+        assert cmd, "run_sandboxed never called: _search_rg did not build an rg command"
         # Collected from BOTH spellings: the security exclusions use `--iglob`
         # because ripgrep matches `--glob` case-SENSITIVELY, which left `~/.KUBE`
         # and a case-variant crew home searchable — and a search returns the file
@@ -1344,17 +1340,17 @@ class TestAutoSdeRound1Findings:
         (path gate already validated the subtree)."""
         captured: dict = {}
 
-        def fake_wrap(cmd):
+        def fake_run(cmd, **_kwargs):
             captured["cmd"] = list(cmd)
             raise FileNotFoundError("intercepted before spawn")
 
-        with patch.object(server, "wrap_argv", side_effect=fake_wrap):
+        with patch.object(server, "run_sandboxed", side_effect=fake_run):
             try:
                 server._search_rg(tmp_tree / ".kirocrew" / "workspace", "needle", "", "", "rg")
             except Exception:
                 pass
         cmd = captured.get("cmd")
-        assert cmd, "wrap_argv never called — _search_rg did not build an rg command"
+        assert cmd, "run_sandboxed never called: _search_rg did not build an rg command"
         globs = [cmd[i + 1] for i, a in enumerate(cmd[:-1]) if a == "--glob"]
         assert not any(".kirocrew" in g for g in globs), globs
 
@@ -1399,13 +1395,13 @@ class TestAutoSdeRound1Findings:
             ), "attacker dir should NOT be within ALLOWED_ROOTS"
 
 
-def test_main_boots_platform_before_serving(monkeypatch):
-    """main() must install the host platform context BEFORE binding the server.
+def test_main_binds_and_serves_with_no_platform_boot_of_its_own(monkeypatch):
+    """main() binds the listener and serves, and boots no platform itself.
 
-    The backend runs as its own subprocess (spawned by the app backend launcher)
-    and inherits no platform context. The sandbox wrapper for its git and rg
-    children reads the governed sandbox floor, which raises cold on a
-    non-standalone edition. Booting first is the fix; the ORDER is the invariant.
+    The backend runs as its own subprocess and inherits no platform context. The
+    backend SDK resolves the context its sandbox and audit names read on their
+    first use (App Kit level 21), so the private boot call the built-in made is
+    gone with the private names.
     """
     calls: list[str] = []
 
@@ -1419,9 +1415,8 @@ def test_main_boots_platform_before_serving(monkeypatch):
         def server_close(self):
             pass
 
-    monkeypatch.setattr(server, "_boot_host_platform", lambda: calls.append("boot"))
     monkeypatch.setattr(server, "_Server", _FakeServer)
 
     assert server.main() == 0
-    assert calls[0] == "boot", "the platform boot must run before the server binds"
-    assert "bind" in calls
+    assert calls == ["bind", "serve"]
+    assert not hasattr(server, "_boot_host_platform")

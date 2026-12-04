@@ -22,16 +22,14 @@ from backend import server
 
 @pytest.fixture
 def recorded_calls(monkeypatch):
-    """Neutralise the sandbox wrappers and record every run_limited kwarg set."""
+    """Stand in for the host's sandboxed run and record every kwarg set it gets."""
     calls: list[dict] = []
 
-    def _fake_run_limited(argv, **kwargs):
+    def _fake_run_sandboxed(argv, **kwargs):
         calls.append(kwargs)
         return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(server, "wrap_argv", lambda argv, **kw: (list(argv), None))
-    monkeypatch.setattr(server, "cgroup_scope_argv", lambda argv: list(argv))
-    monkeypatch.setattr(server, "run_limited", _fake_run_limited)
+    monkeypatch.setattr(server, "run_sandboxed", _fake_run_sandboxed)
     return calls
 
 
@@ -68,13 +66,11 @@ def test_git_status_keys_non_ascii_paths_by_their_real_name(monkeypatch, tmp_pat
     name = "笔记/项目说明.md"
     payload = f"?? {name}\x00 M src/app.py\x00"
 
-    def _fake_run_limited(argv, **kwargs):
+    def _fake_run_sandboxed(argv, **kwargs):
         out = payload if "status" in argv else "main\n"
         return subprocess.CompletedProcess(args=argv, returncode=0, stdout=out, stderr="")
 
-    monkeypatch.setattr(server, "wrap_argv", lambda argv, **kw: (list(argv), None))
-    monkeypatch.setattr(server, "cgroup_scope_argv", lambda argv: list(argv))
-    monkeypatch.setattr(server, "run_limited", _fake_run_limited)
+    monkeypatch.setattr(server, "run_sandboxed", _fake_run_sandboxed)
 
     out = server._git_status(tmp_path)
     assert out["branch"] == "main"

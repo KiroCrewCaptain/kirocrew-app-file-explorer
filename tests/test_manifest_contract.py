@@ -217,7 +217,19 @@ class TestTheManifest(unittest.TestCase):
     def test_the_page_carries_no_glyph_of_its_own(self) -> None:
         """The legacy route and sidebar glyph come from Kiro Crew's pin, not from here."""
         pages = _manifest()["ui"]["pages"]
-        self.assertEqual(pages, [{"route": "/apps/file-explorer", "label": "Files"}])
+        self.assertEqual(
+            pages, [{"route": "/apps/file-explorer", "label": "Files", "opensPathParam": "path"}]
+        )
+
+    def test_the_page_declares_the_parameter_the_bundle_reads_a_path_from(self) -> None:
+        """The file viewer's "Open in Files" hands a path to the page this field names
+        (App Kit level 21), which the built-in declared in Kiro Crew's own registry.
+        It must be the parameter the page actually reads, or the link opens nothing."""
+        source = (APP_ROOT / "ui" / "src" / "deepLink.ts").read_text(encoding="utf-8")
+        match = re.search(r"export const FILE_EXPLORER_PATH_PARAM = '([^']+)'", source)
+        self.assertIsNotNone(match)
+        self.assertEqual(_manifest()["ui"]["pages"][0]["opensPathParam"], match.group(1))
+        self.assertRegex(match.group(1), r"^[A-Za-z0-9_-]{1,64}$")
 
     def test_listing_copy_matches_the_bundled_catalogs(self) -> None:
         """One source per string: the l10n block is the catalogs' ``manifest`` subtree."""
@@ -276,19 +288,20 @@ class TestTheBackend(unittest.TestCase):
 
     def test_the_backend_needs_only_the_standard_library(self) -> None:
         """No root requirements.txt means no install-time pip run and no venv, so
-        the gateway spawns it with its own interpreter (where the host bridge's
-        imports resolve)."""
+        the gateway spawns it with its own interpreter (where the backend SDK that
+        ``backend/_host.py`` looks up by name resolves)."""
         import ast
         import sys
 
-        tree = ast.parse((APP_ROOT / "backend" / "server.py").read_text(encoding="utf-8"))
         top = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                top |= {a.name.split(".")[0] for a in node.names}
-            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-                top.add(node.module.split(".")[0])
-        self.assertLessEqual(top - {"kiro_crew"}, set(sys.stdlib_module_names))
+        for path in sorted((APP_ROOT / "backend").glob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    top |= {a.name.split(".")[0] for a in node.names}
+                elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                    top.add(node.module.split(".")[0])
+        self.assertLessEqual(top - {"backend"}, set(sys.stdlib_module_names))
 
     def test_art_is_repo_relative_png(self) -> None:
         manifest = _manifest()

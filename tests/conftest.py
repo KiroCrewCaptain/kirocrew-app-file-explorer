@@ -5,9 +5,10 @@ The gateway runs ``backend/server.py`` as a script, so it never needs to be on
 ``sys.path`` there. A plain pytest run imports it as ``backend.server`` instead,
 so the app root is put on the path for the test session only.
 
-No Kiro Crew is installed for these tests: the backend's host bridge then binds
-its fail-closed stand-ins, and each test that exercises a host function patches
-in a stand-in of its own (see ``test_server.py``'s autouse fixture).
+No Kiro Crew is installed for these tests (CI's host contract job installs one
+for the few that hold the backend to it): ``backend/_host.py`` then binds its
+fail-closed stand-ins, and each test that exercises a host function patches in a
+stand-in of its own (see ``test_server.py``'s autouse fixture).
 
 A Kiro Crew agent runs with ``TMPDIR`` at its session scratch under ``~/.kiro/crew``.
 The server treats every path below a data home as part of that home, so a

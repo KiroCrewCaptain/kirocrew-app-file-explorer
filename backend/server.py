@@ -50,158 +50,35 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+if not __package__:
+    # The gateway runs this file as a script, so ``backend`` is not importable yet: put
+    # the app root (this file's grandparent) first on the path for the sibling modules.
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from backend import proxy_signature  # noqa: E402
+from backend._host import (  # noqa: E402
+    HOST_GAPS,
+    FileTooLargeError,
+    SandboxUnavailableError,
+    audit,
+    is_sensitive_path,
+    read_bytes_nofollow,
+    read_prefix_nofollow,
+    run_sandboxed,
+    vetted_executable,
+)
+
 # ---------------------------------------------------------------------------
-# Host bridge
+# Host
 # ---------------------------------------------------------------------------
 #
-# Every place this backend reaches into Kiro Crew, in one section. The gateway
-# spawns this file under its own interpreter (``backend.entryPoint``), so the
-# ``kiro_crew`` package is importable here; it is imported only for the checks
-# that must be the HOST's own, never re-stated, because a copy would drift from
-# the policy every other Kiro Crew surface enforces:
-#
-# - ``verify_proxy_request``: the documented App Kit proxy HMAC check (public).
-# - ``is_sensitive_path``, ``safe_read_file_bytes`` and ``safe_read_prefix``:
-#   the host's credential fence and its link-safe whole-file and prefix reads.
-# - the sandbox wrapper for the ``git`` and ``rg`` children, and the platform
-#   boot it reads its floor from.
-# - ``validate_provider_executable``: the provenance check the host's own file
-#   search runs on the ``rg`` it finds on ``$PATH``.
-# - the security event log.
-#
-# Each import is feature-detected. A missing one never widens access: without
-# the proxy check every signed route answers 401, without the credential fence
-# or a safe read every path is refused, without the sandbox wrapper ``git`` is
-# not run (503) and search uses the in-process engine, without the provenance
-# check no ``rg`` is run and search uses the in-process engine, and without the
-# event log the audit line goes to this process's own log. ``HOST_GAPS`` names what
-# is missing; ``/health`` reports it so the operator sees why.
-
-HOST_GAPS: list[str] = []
-
-
-class _LocalSandboxUnavailable(RuntimeError):
-    """Stands in for the host's ``SandboxUnavailableError`` when it is absent.
-
-    Same constructor and fields as the host's, so the 503 the git-status route
-    answers has one shape whichever class raised it.
-    """
-
-    def __init__(
-        self,
-        message: str = "the host sandbox wrapper is not available to this app",
-        kind: str = "host_seam_missing",
-        detail: str = "kiro_crew.sandbox could not be imported",
-        remedy: str = "",
-    ) -> None:
-        super().__init__(message)
-        self.kind = kind
-        self.detail = detail
-        self.remedy = remedy
-
-
-try:
-    from kiro_crew.apps.proxy_auth import verify_proxy_request
-except Exception:  # noqa: BLE001 -- any failure to import is "absent"
-    HOST_GAPS.append("proxy_auth")
-
-    def verify_proxy_request(header: str, **_kwargs: object) -> bool:  # type: ignore[misc]
-        return False
-
-
-try:
-    from kiro_crew.security import is_sensitive_path
-except Exception:  # noqa: BLE001
-    HOST_GAPS.append("sensitive_path")
-
-    def is_sensitive_path(path: str) -> bool:  # type: ignore[misc]
-        return True
-
-
-try:
-    from kiro_crew.hooks import safe_read_file_bytes
-except Exception:  # noqa: BLE001
-    HOST_GAPS.append("safe_read")
-
-    def safe_read_file_bytes(raw: str) -> bytes | None:  # type: ignore[misc]
-        return None
-
-
-try:
-    from kiro_crew.hooks import FileTooLargeError, safe_read_prefix
-except Exception:  # noqa: BLE001
-    HOST_GAPS.append("safe_read_prefix")
-
-    class FileTooLargeError(Exception):  # type: ignore[no-redef]
-        """Stands in for the host's whole-file read cap error when it is absent."""
-
-    def safe_read_prefix(raw: str, n: int) -> bytes | None:  # type: ignore[misc]
-        return None
-
-
-try:
-    from kiro_crew.sandbox import (
-        SandboxUnavailableError,
-        cgroup_scope_argv,
-        run_limited,
-        wrap_argv,
-    )
-except Exception:  # noqa: BLE001
-    HOST_GAPS.append("sandbox")
-    SandboxUnavailableError = _LocalSandboxUnavailable  # type: ignore[misc,assignment]
-
-    def wrap_argv(argv, mode="auto", **_kwargs):  # type: ignore[misc]
-        raise _LocalSandboxUnavailable()
-
-    def cgroup_scope_argv(argv):  # type: ignore[misc]
-        raise _LocalSandboxUnavailable()
-
-    def run_limited(argv, **_kwargs):  # type: ignore[misc]
-        raise _LocalSandboxUnavailable()
-
-
-try:
-    from kiro_crew.github_runner import validate_provider_executable
-except Exception:  # noqa: BLE001
-    HOST_GAPS.append("executable_provenance")
-
-    def validate_provider_executable(  # type: ignore[misc]
-        candidate: str, **_kwargs: object
-    ) -> str:
-        raise ValueError("the host's executable provenance check is not available to this app")
-
-
-try:
-    from kiro_crew.sel import sel
-except Exception:  # noqa: BLE001
-    HOST_GAPS.append("audit_log")
-
-    class _LocalAudit:
-        def log_api_access(self, **fields: object) -> None:
-            logging.getLogger("file-explorer.audit").info("audit %s", fields)
-
-    _LOCAL_AUDIT = _LocalAudit()
-
-    def sel() -> _LocalAudit:  # type: ignore[misc]
-        return _LOCAL_AUDIT
-
-
-def _boot_host_platform() -> None:
-    """Install the host's platform context before the first sandboxed spawn.
-
-    The sandbox wrapper reads the governed sandbox floor, which resolves the
-    platform context and raises on a non-standalone edition when none was
-    installed. A host without the boot call has no wrapper this backend could
-    use either, so nothing is lost by skipping it there.
-    """
-    try:
-        from kiro_crew.config.loader import KiroCrewConfig
-        from kiro_crew.platform import boot_platform
-    except Exception:  # noqa: BLE001
-        if "platform_boot" not in HOST_GAPS:
-            HOST_GAPS.append("platform_boot")
-        return
-    boot_platform(KiroCrewConfig.load())
+# Every check that must be the HOST's own, never re-stated (the credential fence, the
+# link-safe reads, the sandbox around the git and rg children, the provenance check on
+# rg, the security event log), comes from Kiro Crew's public backend SDK through
+# ``backend/_host.py``, which names that one module and fails closed without it. The
+# gateway's proxy signature is checked from its documented contract in
+# ``backend/proxy_signature.py``. The platform facts below are pure and small, so they
+# are stated here rather than taken from the host.
 
 
 class _Platform:
@@ -700,16 +577,12 @@ def _kirocrew_safe_children(kirocrew_dir: Path) -> list[dict]:
 
 
 def _sel_audit(operation: str, resources: str, outcome: str = "granted") -> None:
-    """Emit SEL audit event for file access operations."""
-    sel().log_api_access(
-        caller="file-explorer",
-        operation=operation,
-        outcome=outcome,
-        # "app", the source the host's own app audit SDK writes: this copy is an
-        # installed app, so it does not claim to be a built-in.
-        source="app",
-        resources=resources,
-    )
+    """One security event log row for a file access decision.
+
+    The host's writer attributes it to this app (``app:file-explorer``, the operation
+    as ``file-explorer.<operation>``, source ``app``) and redacts every field.
+    """
+    audit().record(operation, outcome, resources=resources)
 
 
 # ---------------------------------------------------------------------------
@@ -847,7 +720,7 @@ def _is_binary_file(p: Path) -> bool:
     p = _contain_in_allowed_roots(p, operation="file_read")
     # Sniff first 8KB for NUL bytes
     try:
-        chunk = safe_read_prefix(str(p), 8192)
+        chunk = read_prefix_nofollow(str(p), 8192)
         if chunk is None:
             return False
         if b"\x00" in chunk:
@@ -899,12 +772,9 @@ def _git_status(repo_root: Path) -> dict:
     """Return ``{branch, statuses}`` for a git repo."""
     out: dict = {"repoRoot": str(repo_root), "branch": "", "statuses": {}}
     try:
-        cmd_branch, _ = wrap_argv(
-            ["git", "-C", str(repo_root), "rev-parse", "--abbrev-ref", "HEAD"]
-        )
-        cmd_branch = cgroup_scope_argv(cmd_branch)  # cgroup DoS ceiling
-        branch = run_limited(
-            cmd_branch,
+        # The host's sandbox, scrubbed environment and cgroup DoS ceiling.
+        branch = run_sandboxed(
+            ["git", "-C", str(repo_root), "rev-parse", "--abbrev-ref", "HEAD"],
             capture_output=True,
             text=True,
             # git emits UTF-8 regardless of host locale, but ``text=True`` alone
@@ -920,10 +790,8 @@ def _git_status(repo_root: Path) -> dict:
     except (OSError, subprocess.TimeoutExpired) as exc:
         out["branch_error"] = str(exc)
     try:
-        cmd_status, _ = wrap_argv(["git", "-C", str(repo_root), "status", "--porcelain=1", "-z"])
-        cmd_status = cgroup_scope_argv(cmd_status)  # cgroup DoS ceiling
-        proc = run_limited(
-            cmd_status,
+        proc = run_sandboxed(
+            ["git", "-C", str(repo_root), "status", "--porcelain=1", "-z"],
             capture_output=True,
             text=True,
             # Same reason as the branch call, with a sharper failure: the status
@@ -977,11 +845,10 @@ def _rg_executable() -> str | None:
     found = shutil.which("rg")
     if not found:
         return None
-    try:
-        return validate_provider_executable(found)
-    except ValueError as exc:
-        logger.warning("refusing rg at %s: %s", found, exc)
-        return None
+    vetted = vetted_executable(found)
+    if vetted is None:
+        logger.warning("refusing rg at %s: the host's provenance check refused it", found)
+    return vetted
 
 
 # ---------------------------------------------------------------------------
@@ -1081,10 +948,9 @@ def _search_rg(root: Path, query: str, include: str, exclude: str, executable: s
     # child's arguments through `/proc/<pid>/cmdline` and `ps`.
     cmd += ["--file", "-", "--", str(root)]
     try:
-        wrapped_cmd, _ = wrap_argv(cmd)
-        wrapped_cmd = cgroup_scope_argv(wrapped_cmd)  # cgroup DoS ceiling
-        proc = run_limited(
-            wrapped_cmd,
+        # The host's sandbox, scrubbed environment and cgroup DoS ceiling.
+        proc = run_sandboxed(
+            cmd,
             input=query + "\n",
             capture_output=True,
             text=True,
@@ -1100,7 +966,7 @@ def _search_rg(root: Path, query: str, include: str, exclude: str, executable: s
         )
     except (OSError, subprocess.TimeoutExpired, SandboxUnavailableError) as exc:
         # SandboxUnavailableError lands here when the host has no sandbox
-        # backend at all (wrap_argv fail-closed before the spawn) — the same
+        # backend at all (refused before the spawn): the same
         # "cannot wrap, so do not spawn" verdict as a spawn-time OSError, and
         # the python fallback needs no subprocess, so the same degradation
         # applies. Left uncaught (it subclasses RuntimeError) it escaped and
@@ -1200,7 +1066,7 @@ def _search_python(root: Path, query: str, include: str, exclude: str) -> list[d
             if _is_sensitive(fp):
                 continue
             try:
-                raw = safe_read_file_bytes(str(fp))
+                raw = read_bytes_nofollow(str(fp))
                 if raw is None:
                     continue
                 for n, line in enumerate(raw.decode("utf-8", errors="replace").splitlines(), 1):
@@ -1227,6 +1093,10 @@ def _search_python(root: Path, query: str, include: str, exclude: str) -> list[d
 # ---------------------------------------------------------------------------
 
 
+#: The nonces of the signed requests this process accepted, one cache for its life.
+_PROXY_REPLAYS = proxy_signature.ReplayCache()
+
+
 class FileExplorerHandler(BaseHTTPRequestHandler):
     server_version = "KiroCrew-FileExplorer/0.1"
 
@@ -1236,7 +1106,7 @@ class FileExplorerHandler(BaseHTTPRequestHandler):
 
     # ----- routing -----
     def _authorized_or_health(self, method: str) -> bool:
-        """Verify the gateway's X-KiroCrew-Proxy HMAC before dispatch (CWE-306).
+        """Verify the gateway's replay-proof v2 signature before dispatch (CWE-306).
 
         The health endpoint stays unauthenticated because the gateway's own
         liveness probe (apps/backend_runtime/probe.py) hits the backend directly, unsigned.
@@ -1245,11 +1115,13 @@ class FileExplorerHandler(BaseHTTPRequestHandler):
         route = urllib.parse.urlparse(self.path).path.rstrip("/")
         if route in ("", "/health", "/api", "/api/health"):
             return True
-        if verify_proxy_request(
-            self.headers.get("X-KiroCrew-Proxy", ""),
+        if proxy_signature.verify(
+            self.headers.get(proxy_signature.V2_HEADER, ""),
+            self.headers.get(proxy_signature.NONCE_HEADER, ""),
             method=method,
             target=self.path,
             body=b"",
+            replay_cache=_PROXY_REPLAYS,
         ):
             return True
         _sel_audit("proxy_auth_failed", self.path, outcome="denied")
@@ -1297,9 +1169,10 @@ class FileExplorerHandler(BaseHTTPRequestHandler):
                     # picked /opt on macOS (home is /Users/<u>, not /home/<u>).
                     "home": str(_HOME),
                     "maxReadBytes": MAX_READ_BYTES,
-                    # The host checks this process could not import (see the
-                    # host bridge). Empty on a current Kiro Crew; anything here
-                    # means that capability is refused, never widened.
+                    # The host names this process could not take from the
+                    # backend SDK (backend/_host.py). Empty on a current Kiro
+                    # Crew; anything here means that capability is refused,
+                    # never widened.
                     "hostGaps": list(HOST_GAPS),
                 },
             )
@@ -1403,7 +1276,7 @@ class FileExplorerHandler(BaseHTTPRequestHandler):
             return self._json(200, body)
         # Image: base64 (small images only)
         if is_image and st.st_size <= max_bytes:
-            raw_img = safe_read_file_bytes(str(p))
+            raw_img = read_bytes_nofollow(str(p))
             if raw_img is None:
                 raise PathError("access denied", 403)
             body["encoding"] = "base64"
@@ -1417,7 +1290,7 @@ class FileExplorerHandler(BaseHTTPRequestHandler):
         try:
             # Read one byte past the cap: enough to know whether to truncate,
             # and never the whole file (which the 50 MB read cap refuses).
-            raw_bytes = safe_read_prefix(str(p), max_bytes + 1)
+            raw_bytes = read_prefix_nofollow(str(p), max_bytes + 1)
             if raw_bytes is None:
                 raise PathError("access denied", 403)
             truncated = len(raw_bytes) > max_bytes
@@ -1467,8 +1340,8 @@ class FileExplorerHandler(BaseHTTPRequestHandler):
         try:
             payload = _git_status(repo)
         except SandboxUnavailableError as exc:
-            # wrap_argv fail-closed BEFORE the spawn: this host has no sandbox
-            # backend and allow_unsandboxed_exec is unset. SandboxUnavailableError
+            # Refused BEFORE the spawn: this host has no sandbox backend and
+            # allow_unsandboxed_exec is unset. SandboxUnavailableError
             # subclasses RuntimeError, so _git_status's
             # ``except (OSError, subprocess.TimeoutExpired)`` clauses let it
             # escape and the route answered aiohttp's bare 500 — the Files
@@ -1645,9 +1518,8 @@ class _Server(ThreadingHTTPServer):
 
 
 def main() -> int:
-    # Install the platform context before serving: this process inherits none,
-    # and the sandbox wrapper for its git and rg children needs it.
-    _boot_host_platform()
+    # No platform boot here: the backend SDK resolves the platform context its
+    # sandbox and audit names read on first use.
     server = _Server(("127.0.0.1", PORT), FileExplorerHandler)
     logger.info(
         "listening on http://127.0.0.1:%d  rg=%s  allowed=%s",

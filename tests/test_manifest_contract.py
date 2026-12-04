@@ -276,19 +276,20 @@ class TestTheBackend(unittest.TestCase):
 
     def test_the_backend_needs_only_the_standard_library(self) -> None:
         """No root requirements.txt means no install-time pip run and no venv, so
-        the gateway spawns it with its own interpreter (where the host bridge's
-        imports resolve)."""
+        the gateway spawns it with its own interpreter (where the backend SDK that
+        ``backend/_host.py`` looks up by name resolves)."""
         import ast
         import sys
 
-        tree = ast.parse((APP_ROOT / "backend" / "server.py").read_text(encoding="utf-8"))
         top = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                top |= {a.name.split(".")[0] for a in node.names}
-            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-                top.add(node.module.split(".")[0])
-        self.assertLessEqual(top - {"kiro_crew"}, set(sys.stdlib_module_names))
+        for path in sorted((APP_ROOT / "backend").glob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    top |= {a.name.split(".")[0] for a in node.names}
+                elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                    top.add(node.module.split(".")[0])
+        self.assertLessEqual(top - {"backend"}, set(sys.stdlib_module_names))
 
     def test_art_is_repo_relative_png(self) -> None:
         manifest = _manifest()

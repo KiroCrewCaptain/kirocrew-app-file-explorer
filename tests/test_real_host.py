@@ -59,7 +59,7 @@ class TestTheGatewaysReads(unittest.TestCase):
         return responses[0]
 
     def test_a_plain_file_reads(self) -> None:
-        (self.root / "note.md").write_text("# hello\n", encoding="utf-8")
+        (self.root / "note.md").write_bytes(b"# hello\n")
         status, body = self._get(f"/read?path={self.root / 'note.md'}")
         self.assertEqual(status, 200, body)
         self.assertEqual(body["content"], "# hello\n")

@@ -52,7 +52,7 @@ a change here.
 | `/health` | Adds `hostGaps: []` | Names any host capability this process could not import, so an operator can see why something is refused. |
 | `/health` `version` hard-coded as `"0.2.1"` (`server.py:1042`) | Read once from this repository's `app.json` (`null` if it cannot be read) | The probe names the release that is installed. The built-in's literal never moved with its manifest, so here it read `0.2.1` on a `1.0.2` install. Nothing in Kiro Crew reads the field. |
 | `iconUrl` / `heroImage*` as absolute `/app-assets/...` SVGs (`app.json:49-53`) | `iconPath` / `heroImage*` / `screenshots` as repo-relative PNGs under `assets/` | A registry app's art is repo-relative, and the catalog's publish step refuses SVG for a non-builtin source. The PNGs were rendered from the built-in SVGs (the icon at 512×512 on an opaque tile with its `--ico-a` / `--ico-b` tokens resolved to fixed amber tones; heroes at 1200×675; detail banners at 1200×288). The original SVGs are kept beside them. The store screenshot is the README's light hero. |
-| `ui.pages` `[{"route": "/file-explorer", "icon": "FolderTree"}]`, page compiled into the dashboard (`app.json:35-42`, `website/src/apps/builtinRegistry.ts:55`) | `ui.entry: "dist/index.mjs"` (a committed ESM bundle built from `ui/src/`), `ui.pages` `[{"route": "/apps/file-explorer", "label": "Files"}]`, no `icon` | An installed app ships its page as a bundle AppHost loads. The legacy `/file-explorer` route, nav id and `FolderTree` glyph of an ADOPTED record come from Kiro Crew's adoption pin (`legacyNav`), never from this manifest, so a fresh install cannot claim them. |
+| `ui.pages` `[{"route": "/file-explorer", "icon": "FolderTree"}]`, page compiled into the dashboard (`app.json:35-42`, `website/src/apps/builtinRegistry.ts:55`) | `ui.entry: "dist/index.mjs"` (a committed ESM bundle built from `ui/src/`), `ui.pages` `[{"route": "/apps/file-explorer", "label": "Files", "opensPathParam": "path"}]`, no `icon` | An installed app ships its page as a bundle AppHost loads. The legacy `/file-explorer` route, nav id and `FolderTree` glyph of an ADOPTED record come from Kiro Crew's adoption pin (`legacyNav`), never from this manifest, so a fresh install cannot claim them. `opensPathParam` (App Kit level 21, since 1.0.3) is the query parameter the page reads a path from, which the built-in declared in Kiro Crew's own page registry: the file viewer's **Open in Files** finds the page through it, at `/apps/file-explorer` or an adopted record's legacy route. |
 | App Store copy keys in the dashboard catalogs (`apps.fileExplorer.manifest.*`) | `l10n` block in `app.json`, one entry per shipped non-English locale | The listing copy travels with the app. It is the `manifest` subtree of `ui/i18n/<locale>.json`, kept equal by a test. |
 | No `minKiroCrewVersion` | `"minKiroCrewVersion": "0.12.0"` | The first Kiro Crew whose dashboard reads `l10n` and whose adoption can carry this record. The page itself uses only names every earlier App SDK exports. |
 
@@ -129,14 +129,11 @@ check, and a hardlinked file reads as access denied.
    the router, so `ui/src/lib/useDeepLinkParam.ts` reads `window.location` on
    every render and on `popstate`. A second link to an already-open page is taken
    when the host re-renders that route.
-8. **Core still imports this app's frontend.** `website/src/components/FilePathMenu.tsx:60`
-   (`parentDir`), `website/src/components/MarkdownPanelHeader.tsx:6`
-   (`FILE_EXPLORER_APP`, `FILE_EXPLORER_ROUTE`, `fileExplorerDeepLink`) and
-   `website/src/pages/chat/FileBrowserRail.tsx:2` (`useDebouncedValue`) import
-   from `website/src/apps/file-explorer/`. Those helpers must move into core (and
-   the "Open in Files" link must find the page by its installed route, which is
-   `/apps/file-explorer` for a fresh install) before that directory can leave.
-   The link builder is not carried here: this repository only reads the link.
+8. **Core still imports this app's frontend.** Closed: those helpers moved into
+   Kiro Crew's core, and its file viewer builds the **Open in Files** link from the
+   page this manifest's `opensPathParam` names (1.0.3), at whichever route the app
+   opens at. The link builder is not carried here: this repository only reads the
+   link.
 9. **Synced saved state.** Kiro Crew syncs `kc:file-explorer:state:v2` across a
    user's browsers because its ui-prefs allowlist names it
    (`website/src/lib/uiPrefs.ts:412`, `:479`), which is core hard-coding this

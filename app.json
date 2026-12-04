@@ -49,7 +49,8 @@
     "pages": [
       {
         "route": "/apps/file-explorer",
-        "label": "Files"
+        "label": "Files",
+        "opensPathParam": "path"
       }
     ]
   },

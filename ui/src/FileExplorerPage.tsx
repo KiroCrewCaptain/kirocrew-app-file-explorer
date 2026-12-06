@@ -303,7 +303,11 @@ export default function FileExplorerPage() {
   // ── Resolve (React Query mutation) ──
   const resolveMutation = useMutation({
     mutationFn: (path: string) => fileExplorerApi.resolve(path),
-    onSuccess: (r, path) => {
+    onSuccess: (r, asked) => {
+      // Keyed by the backend's spelling (`~` expanded, symlinks followed), as the
+      // deep link below is: the tree's nodes, the git roots and the saved tabs'
+      // containment check all compare against that string, not the typed one.
+      const path = r?.path || asked
       if (r && r.exists && r.type === 'dir') changeRoot(path)
       else if (r && r.exists && r.type === 'file') {
         const parent = dirname(path)

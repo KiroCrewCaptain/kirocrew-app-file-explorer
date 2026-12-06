@@ -3215,7 +3215,8 @@ function FileExplorerPage() {
 	}, [activeFolder, updateFolderTab]);
 	const resolveMutation = useMutation({
 		mutationFn: (path) => fileExplorerApi.resolve(path),
-		onSuccess: (r, path) => {
+		onSuccess: (r, asked) => {
+			const path = r?.path || asked;
 			if (r && r.exists && r.type === "dir") changeRoot(path);
 			else if (r && r.exists && r.type === "file") {
 				const parent = dirname(path);

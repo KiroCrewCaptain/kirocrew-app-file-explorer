@@ -445,7 +445,7 @@ export default function FileExplorerPage() {
     if (tabGitMap.has(activeFolder.rootPath)) return tabGitMap.get(activeFolder.rootPath)!
     let best: GitInfo | null = null
     for (const [root, info] of tabGitMap.entries()) {
-      if (activeFolder.rootPath === root || activeFolder.rootPath.startsWith(root + '/')) {
+      if (underRoot(activeFolder.rootPath, root)) {
         if (!best || root.length > best.repoRoot.length) best = info
       }
     }

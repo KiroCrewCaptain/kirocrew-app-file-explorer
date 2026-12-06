@@ -2522,15 +2522,20 @@ function TreeNode({ node, depth, expanded, toggleExpand, selectedPath, onSelect,
 	let gitCode = null;
 	if (gitMap && gitMap.size > 0) {
 		let bestRoot = "";
-		for (const root of gitMap.keys()) if (node.path === root || node.path.startsWith(root + "/")) {
-			if (root.length > bestRoot.length) bestRoot = root;
+		let rel = "";
+		for (const root of gitMap.keys()) {
+			const r = relativeToRoot(node.path, root);
+			if (r !== node.path && root.length > bestRoot.length) {
+				bestRoot = root;
+				rel = r;
+			}
 		}
 		if (bestRoot) {
 			const statuses = gitMap.get(bestRoot)?.statuses || {};
-			if (node.path === bestRoot) {
+			if (rel === "") {
 				if (Object.keys(statuses).length > 0) gitCode = "M";
 			} else {
-				const rel = node.path.slice(bestRoot.length + 1);
+				if (backslashIsSeparator(node.path)) rel = rel.replace(/\\/g, "/");
 				const folded = rel.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/") + "/").find((k) => statuses[k]);
 				if (statuses[rel]) gitCode = statuses[rel];
 				else if (folded) gitCode = statuses[folded];
@@ -3360,7 +3365,7 @@ function FileExplorerPage() {
 		if (!activeFolder) return null;
 		if (tabGitMap.has(activeFolder.rootPath)) return tabGitMap.get(activeFolder.rootPath);
 		let best = null;
-		for (const [root, info] of tabGitMap.entries()) if (activeFolder.rootPath === root || activeFolder.rootPath.startsWith(root + "/")) {
+		for (const [root, info] of tabGitMap.entries()) if (underRoot(activeFolder.rootPath, root)) {
 			if (!best || root.length > best.repoRoot.length) best = info;
 		}
 		return best;

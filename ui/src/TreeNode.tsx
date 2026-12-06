@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, ChevronRight, Folder, FolderOpen, FolderGit2, File, FileText, Image } from 'lucide-react'
 import { IMAGE_EXTS } from './constants'
 import { extOf } from './utils'
+import { backslashIsSeparator, relativeToRoot } from './lib/platform'
 import { fileExplorerApi } from './api'
 import { ErrorNotice } from '@kirocrew/app-sdk/ui'
 import type { TreeEntry, GitInfo } from './types'
@@ -53,18 +54,20 @@ export default function TreeNode({ node, depth, expanded, toggleExpand, selected
   let gitCode: string | null = null
   if (gitMap && gitMap.size > 0) {
     let bestRoot = ''
+    let rel = ''
     for (const root of gitMap.keys()) {
-      if (node.path === root || node.path.startsWith(root + '/')) {
-        if (root.length > bestRoot.length) bestRoot = root
-      }
+      // relativeToRoot hands node.path back whole when it is not under root.
+      const r = relativeToRoot(node.path, root)
+      if (r !== node.path && root.length > bestRoot.length) { bestRoot = root; rel = r }
     }
     if (bestRoot) {
       const info = gitMap.get(bestRoot)
       const statuses = info?.statuses || {}
-      if (node.path === bestRoot) {
+      if (rel === '') {
         if (Object.keys(statuses).length > 0) gitCode = 'M'
       } else {
-        const rel = node.path.slice(bestRoot.length + 1)
+        // git keys are repo-relative with `/`; a Windows gateway prints `\`.
+        if (backslashIsSeparator(node.path)) rel = rel.replace(/\\/g, '/')
         // Git reports a folder of only untracked files as one `dir/` entry.
         const folded = rel.split('/').map((_, i, parts) => parts.slice(0, i + 1).join('/') + '/').find((k) => statuses[k])
         if (statuses[rel]) gitCode = statuses[rel]

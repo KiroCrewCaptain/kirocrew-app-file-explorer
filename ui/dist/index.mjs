@@ -2531,7 +2531,9 @@ function TreeNode({ node, depth, expanded, toggleExpand, selectedPath, onSelect,
 				if (Object.keys(statuses).length > 0) gitCode = "M";
 			} else {
 				const rel = node.path.slice(bestRoot.length + 1);
+				const folded = rel.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/") + "/").find((k) => statuses[k]);
 				if (statuses[rel]) gitCode = statuses[rel];
+				else if (folded) gitCode = statuses[folded];
 				else if (isDir) {
 					for (const k of Object.keys(statuses)) if (k.startsWith(rel + "/")) {
 						gitCode = "M";

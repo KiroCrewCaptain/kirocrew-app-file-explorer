@@ -28,6 +28,7 @@ export default function SearchPanel({ rootPath, onClose, onJump }: SearchPanelPr
     queryKey: ['file-explorer', 'search', rootPath, debouncedQ, debouncedInclude],
     queryFn: () => fileExplorerApi.search(rootPath, debouncedQ, debouncedInclude),
     enabled: !!debouncedQ.trim(),
+    staleTime: 10_000,
   })
 
   const results = data?.results || []

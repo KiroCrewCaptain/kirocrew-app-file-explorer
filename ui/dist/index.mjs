@@ -2831,7 +2831,8 @@ function SearchPanel({ rootPath, onClose, onJump }) {
 			debouncedInclude
 		],
 		queryFn: () => fileExplorerApi.search(rootPath, debouncedQ, debouncedInclude),
-		enabled: !!debouncedQ.trim()
+		enabled: !!debouncedQ.trim(),
+		staleTime: 1e4
 	});
 	const results = data?.results || [];
 	const engine = data?.engine || "";

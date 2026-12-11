@@ -48,6 +48,11 @@ SDK = "kiro_crew.apps.backend_sdk"
 #: added ``read_prefix_nofollow`` and ``vetted_executable``.
 REQUIRED_SDK_LEVEL = 46
 
+#: The first stable Kiro Crew release at :data:`REQUIRED_SDK_LEVEL` or above (0.14.x ships
+#: level 20, 0.15.0 level 59). ``app.json``'s ``minKiroCrewVersion`` names it, so a
+#: registry install or update on an older Kiro Crew is refused.
+MIN_KIRO_CREW_RELEASE = "0.15.0"
+
 #: Every SDK name this backend uses.
 SDK_NAMES: tuple[str, ...] = (
     "FileTooLargeError",
@@ -68,6 +73,16 @@ SANDBOX_MODE = "standard"
 HOST_GAPS: list[str] = []
 
 logger = logging.getLogger("file-explorer")
+
+
+def host_too_old_message() -> str:
+    """Why every path is refused while :data:`REFUSES_EVERY_PATH` holds."""
+    return (
+        f"Files needs Kiro Crew {MIN_KIRO_CREW_RELEASE} or later (App Kit level "
+        f"{REQUIRED_SDK_LEVEL}); this Kiro Crew does not provide "
+        f"{', '.join(HOST_GAPS)}, so every path is refused. Update Kiro Crew, then "
+        "restart its gateway."
+    )
 
 
 def _load_sdk() -> Any | None:
@@ -136,6 +151,10 @@ _sdk_read_prefix_nofollow = _bind("read_prefix_nofollow")
 _sdk_run_sandboxed = _bind("run_sandboxed")
 _sdk_vetted_executable = _bind("vetted_executable")
 _sdk_audit_log = _bind("audit_log")
+
+#: The credential fence is the stand-in, which refuses every path: the case the
+#: refusal text names (:func:`host_too_old_message`).
+REFUSES_EVERY_PATH = _sdk_is_sensitive_path is None
 
 
 def is_sensitive_path(path: str) -> bool:

@@ -58,9 +58,11 @@ if not __package__:
 from backend import proxy_signature  # noqa: E402
 from backend._host import (  # noqa: E402
     HOST_GAPS,
+    REFUSES_EVERY_PATH,
     FileTooLargeError,
     SandboxUnavailableError,
     audit,
+    host_too_old_message,
     is_sensitive_path,
     read_bytes_nofollow,
     read_prefix_nofollow,
@@ -1136,7 +1138,10 @@ class FileExplorerHandler(BaseHTTPRequestHandler):
         except PathError as exc:
             if exc.status == 403:
                 _sel_audit("access_denied", self.path, outcome="denied")
-            self._json(exc.status, {"error": str(exc)})
+            # While the credential fence is the stand-in, every path is refused
+            # (backend/_host.py), so a refusal names that cause, not the path it hit.
+            error = host_too_old_message() if exc.status == 403 and REFUSES_EVERY_PATH else str(exc)
+            self._json(exc.status, {"error": error})
         except Exception:  # noqa: BLE001
             corr = uuid.uuid4().hex[:12]
             logger.exception("GET %s failed [%s]", self.path, corr)

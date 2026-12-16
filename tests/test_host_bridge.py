@@ -137,6 +137,12 @@ _REFUSALS = """
     out["health_gaps"] = responses[0][1]["hostGaps"]
     out["git_status"] = responses[1][0]
     out["read_route"] = responses[2][0]
+    # The route's own answer, as do_GET sends it to the page.
+    handler._authorized_or_health = lambda method: True
+    handler.path = "/read?path=" + str(tmp / "a.txt")
+    responses.clear()
+    handler.do_GET()
+    out["read_answer"] = responses[0]
     # Past the fence (as if only the sandbox were missing): git is still not run.
     server.is_sensitive_path = lambda p: False
     (tmp / ".git").mkdir()
@@ -170,6 +176,12 @@ class _RefusesEverything:
         self.assertEqual(self.out["git_status"], 403)
         self.assertEqual(self.out["git_status_past_fence"], 503)
         self.assertEqual(self.out["git_status_code"], "sandbox_unavailable")
+
+    def test_the_refusal_names_the_kiro_crew_it_needs(self) -> None:
+        status, payload = self.out["read_answer"]
+        self.assertEqual(status, 403)
+        self.assertIn(f"Kiro Crew {_host.MIN_KIRO_CREW_RELEASE} or later", payload["error"])
+        self.assertIn(self.out["gaps"][0], payload["error"])
 
     def test_the_audit_line_goes_to_the_local_log(self) -> None:
         self.assertEqual(self.out["audit"], "_LocalAudit")
@@ -294,11 +306,24 @@ _ONE_NAME_MISSING = """
     import json, sys
     sys.path.insert(0, ".")
     from backend import server
+
+    def _forbidden(server):
+        # A path outside every allowed root, as do_GET answers it to the page.
+        responses = []
+        handler = server.FileExplorerHandler.__new__(server.FileExplorerHandler)
+        handler._json = lambda code, payload: responses.append([code, payload["error"]])
+        handler._authorized_or_health = lambda method: True
+        server.ALLOWED_ROOTS = []
+        handler.path = "/read?path=/x"
+        handler.do_GET()
+        return responses[0]
+
     print(json.dumps({
         "gaps": list(server.HOST_GAPS),
         "vet": server.vetted_executable(sys.executable),
         "rg": server._rg_executable(),
         "read": server.read_bytes_nofollow("/x").decode(),
+        "answer": _forbidden(server),
     }))
 """
 
@@ -315,6 +340,9 @@ class TestAnSdkMissingOneName(unittest.TestCase):
         self.assertIsNone(out["vet"])
         self.assertIsNone(out["rg"])
         self.assertEqual(out["read"], "host-read")
+        # The real fence still answers, so a refusal keeps its own reason.
+        self.assertEqual(out["answer"][0], 403)
+        self.assertIn("path not allowed", out["answer"][1])
 
 
 if __name__ == "__main__":

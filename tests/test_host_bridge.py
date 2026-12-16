@@ -84,6 +84,17 @@ def _fake_host(level: object, *, without: tuple[str, ...] = ()) -> dict[str, str
         "vetted_executable": (
             "def vetted_executable(p):\n    CALLS.append(['vet', p])\n    return p\n"
         ),
+        "GitHookScanError": "class GitHookScanError(RuntimeError):\n    pass\n",
+        "git_hook_disable_args": (
+            "def git_hook_disable_args(cwd, *, mode, env):\n"
+            "    CALLS.append(['hooks', cwd, mode, env])\n"
+            "    return ('-c', 'hook.h.enabled=false')\n"
+        ),
+        "checkout_filter_reason": (
+            "def checkout_filter_reason(repo):\n"
+            "    CALLS.append(['filter', repo])\n"
+            "    return 'filter.x.clean'\n"
+        ),
         "audit_log": (
             "class _Writer:\n"
             "    def record(self, op, outcome, *, resources='', error=''):\n"
@@ -241,11 +252,14 @@ _PRESENT = """
         "gaps": list(server.HOST_GAPS),
         "too_large": server.FileTooLargeError is sdk.FileTooLargeError,
         "sandbox_error": server.SandboxUnavailableError is sdk.SandboxUnavailableError,
+        "hook_error": server.GitHookScanError is sdk.GitHookScanError,
         "fence": [server.is_sensitive_path("/x/secret"), server.is_sensitive_path("/x/ok")],
         "read": server.read_bytes_nofollow("/x").decode(),
         "prefix": server.read_prefix_nofollow("/x", 4).decode(),
         "run": server.run_sandboxed(["git", "status"], timeout=1, check=False),
         "vet": server.vetted_executable("/usr/bin/rg"),
+        "hooks": server.git_hook_disable_args("/r", {"E": "1"}),
+        "filter": server.checkout_filter_reason("/r"),
     }
     server._sel_audit("file_read", "/x")
     server._sel_audit("access_denied", "/y", outcome="denied")
@@ -274,6 +288,7 @@ class TestWithTheHost(unittest.TestCase):
     def test_the_host_classes_are_the_ones_caught(self) -> None:
         self.assertIs(self.out["too_large"], True)
         self.assertIs(self.out["sandbox_error"], True)
+        self.assertIs(self.out["hook_error"], True)
 
     def test_every_check_is_the_hosts(self) -> None:
         self.assertEqual(self.out["fence"], [True, False])
@@ -281,6 +296,8 @@ class TestWithTheHost(unittest.TestCase):
         self.assertEqual(self.out["prefix"], "host")
         self.assertEqual(self.out["run"], "ran")
         self.assertEqual(self.out["vet"], "/usr/bin/rg")
+        self.assertEqual(self.out["hooks"], ["-c", "hook.h.enabled=false"])
+        self.assertEqual(self.out["filter"], "filter.x.clean")
         self.assertEqual(
             self.out["calls"],
             [
@@ -289,6 +306,9 @@ class TestWithTheHost(unittest.TestCase):
                 # The standard tier, the gateway's default, and the caller's keywords.
                 ["run", ["git", "status"], "standard", ["check", "timeout"]],
                 ["vet", "/usr/bin/rg"],
+                # The hook names are listed at the tier and with the env the git call uses.
+                ["hooks", "/r", "standard", {"E": "1"}],
+                ["filter", "/r"],
                 # One writer, named by the gateway (no name passed), for every row.
                 ["writer", None],
                 ["audit", "file_read", "granted", "/x"],

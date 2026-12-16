@@ -20,6 +20,13 @@ import pytest
 from backend import server
 
 
+@pytest.fixture(autouse=True)
+def no_git_config_named(monkeypatch):
+    """Stand in for the host's git hook names and filter checks: none named."""
+    monkeypatch.setattr(server, "git_hook_disable_args", lambda cwd, env: [])
+    monkeypatch.setattr(server, "checkout_filter_reason", lambda repo: "")
+
+
 @pytest.fixture
 def recorded_calls(monkeypatch):
     """Stand in for the host's sandboxed run and record every kwarg set it gets."""

@@ -15,6 +15,11 @@ gateway itself enforces, so these stay the gateway's own and move with it:
   person browses reads as access denied;
 - ``run_sandboxed`` with ``SandboxUnavailableError``: the OS sandbox, the scrubbed
   environment and the cgroup ceiling around the ``git`` and ``rg`` children;
+- ``git_hook_disable_args`` (level 17) with ``GitHookScanError``: the ``-c`` entries that
+  turn off the hooks a repository names in its own config, which ``core.hooksPath``
+  does not reach;
+- ``checkout_filter_reason`` (level 22): the gateway's check for a content filter
+  driver the repository's own config names, which ``git status`` would run;
 - ``vetted_executable`` (level 46): the provenance check the gateway's own file
   search runs on the ``rg`` it finds on ``PATH``;
 - ``audit_log``: the security event log, attributed to this app.
@@ -56,8 +61,11 @@ MIN_KIRO_CREW_RELEASE = "0.15.0"
 #: Every SDK name this backend uses.
 SDK_NAMES: tuple[str, ...] = (
     "FileTooLargeError",
+    "GitHookScanError",
     "SandboxUnavailableError",
     "audit_log",
+    "checkout_filter_reason",
+    "git_hook_disable_args",
     "is_sensitive_path",
     "read_bytes_nofollow",
     "read_prefix_nofollow",
@@ -140,7 +148,16 @@ class _LocalFileTooLarge(Exception):
     """Stands in for the host's whole-file read cap error when it is absent."""
 
 
+class _LocalGitHookScanError(RuntimeError):
+    """Stands in for the host's ``GitHookScanError`` when it is absent.
+
+    Never raised: without the host :func:`git_hook_disable_args` raises
+    ``SandboxUnavailableError`` instead.
+    """
+
+
 FileTooLargeError: type[Exception] = _bind("FileTooLargeError") or _LocalFileTooLarge
+GitHookScanError: type[Exception] = _bind("GitHookScanError") or _LocalGitHookScanError
 SandboxUnavailableError: type[Exception] = (
     _bind("SandboxUnavailableError") or _LocalSandboxUnavailable
 )
@@ -151,6 +168,8 @@ _sdk_read_prefix_nofollow = _bind("read_prefix_nofollow")
 _sdk_run_sandboxed = _bind("run_sandboxed")
 _sdk_vetted_executable = _bind("vetted_executable")
 _sdk_audit_log = _bind("audit_log")
+_sdk_git_hook_disable_args = _bind("git_hook_disable_args")
+_sdk_checkout_filter_reason = _bind("checkout_filter_reason")
 
 #: The credential fence is the stand-in, which refuses every path: the case the
 #: refusal text names (:func:`host_too_old_message`).
@@ -198,6 +217,31 @@ def run_sandboxed(argv: list[str], **run_kwargs: Any) -> Any:
     if _sdk_run_sandboxed is None:
         raise _LocalSandboxUnavailable()
     return _sdk_run_sandboxed(argv, mode=SANDBOX_MODE, **run_kwargs)
+
+
+def git_hook_disable_args(cwd: str, env: dict[str, str]) -> list[str]:
+    """The ``-c`` entries that turn off every hook *cwd*'s git config names.
+
+    Listed by the host at :data:`SANDBOX_MODE` with *env*, the tier and environment
+    of the git calls they go into. Raises :data:`GitHookScanError` when the names
+    cannot be listed safely and :data:`SandboxUnavailableError` when the host cannot
+    sandbox the listing, and always without the host: run no git on either.
+    """
+    if _sdk_git_hook_disable_args is None:
+        raise _LocalSandboxUnavailable()
+    return list(_sdk_git_hook_disable_args(cwd, mode=SANDBOX_MODE, env=env))
+
+
+def checkout_filter_reason(repo: str) -> str:
+    """The filter driver key *repo*'s own config names, another refusal, or ``""``.
+
+    The gateway's own check. Any answer but ``""`` means a ``git status`` there must
+    not run. Raises :data:`SandboxUnavailableError` when the host cannot run the
+    check, and always without the host.
+    """
+    if _sdk_checkout_filter_reason is None:
+        raise _LocalSandboxUnavailable()
+    return str(_sdk_checkout_filter_reason(repo))
 
 
 def vetted_executable(path: str) -> str | None:

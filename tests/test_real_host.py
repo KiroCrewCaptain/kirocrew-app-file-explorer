@@ -11,6 +11,8 @@ CI's host contract job installs Kiro Crew at the level the app requires and sets
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -97,6 +99,51 @@ class TestTheGatewaysReads(unittest.TestCase):
 
     def test_a_bare_name_is_never_vetted(self) -> None:
         self.assertIsNone(self.server.vetted_executable("rg"))
+
+    def _repo(self) -> tuple[Path, Path, str, list[str]]:
+        """A committed repo, a marker path, a command that writes it, and git for the repo."""
+        if shutil.which("git") is None:
+            self.skipTest("git is not installed")
+        repo, marker = self.root / "repo", self.root / "RAN"
+        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        (repo / "readme.txt").write_text("hi\n", encoding="utf-8")
+        subprocess.run([*git, "add", "readme.txt"], check=True)
+        subprocess.run([*git, "commit", "-qm", "init"], check=True)
+        return repo, marker, f": > '{marker.as_posix()}'", git
+
+    def _status_runs_it(self, git: list[str], marker: Path) -> None:
+        """Control: an unpinned status in the host's sandbox runs the command, and the
+        marker it writes is seen here, so its absence later means it did not run."""
+        try:
+            self.server.run_sandboxed([*git, "status"], capture_output=True, check=False)
+        except self.server.SandboxUnavailableError as exc:
+            self.skipTest(f"no sandbox backend here: {exc}")
+        if not marker.exists():
+            self.skipTest("the host sandbox ran no command or hid its write from the test")
+        marker.unlink()
+
+    def test_the_repositorys_fsmonitor_does_not_run(self) -> None:
+        repo, marker, command, git = self._repo()
+        subprocess.run([*git, "config", "core.fsmonitor", command], check=True)
+        (repo / "new.txt").write_text("x", encoding="utf-8")
+        self._status_runs_it(git, marker)
+        result = self.server._git_status(repo)
+        self.assertEqual(result["statuses"], {"new.txt": "??"}, result)
+        self.assertFalse(marker.exists())
+
+    def test_no_status_runs_where_the_repository_names_a_filter(self) -> None:
+        repo, marker, command, git = self._repo()
+        subprocess.run([*git, "config", "filter.x.clean", command], check=True)
+        (repo / ".gitattributes").write_text("* filter=x\n", encoding="utf-8")
+        # A changed mtime makes status hash the file again, through the filter.
+        stamp = (repo / "readme.txt").stat().st_mtime + 10
+        os.utime(repo / "readme.txt", (stamp, stamp))
+        self._status_runs_it(git, marker)
+        result = self.server._git_status(repo)
+        self.assertEqual((result["branch"], result["statuses"]), ("", {}), result)
+        self.assertIn("filter.x.clean", result["status_error"])
+        self.assertFalse(marker.exists())
 
 
 if __name__ == "__main__":

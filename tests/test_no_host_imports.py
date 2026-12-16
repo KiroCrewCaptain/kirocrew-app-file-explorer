@@ -36,8 +36,11 @@ _HOST_NAME = re.compile(r"kiro_crew(\.[A-Za-z_]+)*")
 #: there). A new name is a new reach into the host: it changes this table in review.
 SDK_LEVELS = {
     "FileTooLargeError": 7,
+    "GitHookScanError": 17,
     "SandboxUnavailableError": 7,
     "audit_log": 7,
+    "checkout_filter_reason": 22,
+    "git_hook_disable_args": 17,
     "is_sensitive_path": 7,
     "read_bytes_nofollow": 7,
     "read_prefix_nofollow": 46,

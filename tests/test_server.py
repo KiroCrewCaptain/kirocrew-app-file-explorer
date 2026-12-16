@@ -9,6 +9,8 @@ fixture below, so this runs with no Kiro Crew installed.
 
 import json
 import os
+import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -101,6 +103,9 @@ def patch_allowed_roots(tmp_tree):
                 with (
                     patch.object(server, "read_bytes_nofollow", mock_read_nofollow),
                     patch.object(server, "read_prefix_nofollow", mock_read_prefix_nofollow),
+                    # The host's hook names and filter checks: none named.
+                    patch.object(server, "git_hook_disable_args", lambda cwd, env: []),
+                    patch.object(server, "checkout_filter_reason", lambda repo: ""),
                 ):
                     with patch.object(server, "audit", MagicMock()):
                         yield
@@ -568,6 +573,132 @@ class TestGitStatus:
             assert "dest.txt" in result["statuses"]
             assert "other.txt" in result["statuses"]
 
+    def test_both_git_calls_pin_the_repositorys_config(self, tmp_tree):
+        """Each git call carries the Git panel's pins and the host's hook names, with
+        the system attributes file dropped, and the hook names are listed for the
+        same environment."""
+        listed = []
+
+        def hook_names(cwd, env):
+            listed.append((cwd, env.get("GIT_ATTR_NOSYSTEM")))
+            return ["-c", "hook.h.enabled=false"]
+
+        with (
+            patch.object(server, "git_hook_disable_args", hook_names),
+            patch.object(server, "run_sandboxed") as mock_run,
+        ):
+            mock_run.return_value = MagicMock(returncode=0, stdout="")
+            server._git_status(tmp_tree)
+        repo = str(tmp_tree)
+        assert listed == [(repo, "1")]
+        prefix = ["git", "-C", repo, *server.GIT_CONFIG_PINS, "-c", "hook.h.enabled=false"]
+        assert server.GIT_CONFIG_PINS == (
+            "-c",
+            "core.fsmonitor=",
+            "-c",
+            f"core.hooksPath={os.devnull}",
+            "-c",
+            "diff.textconv=",
+            "-c",
+            f"core.attributesFile={os.devnull}",
+        )
+        calls = mock_run.call_args_list
+        assert [c.args[0] for c in calls] == [
+            [*prefix, "rev-parse", "--abbrev-ref", "HEAD"],
+            [*prefix, "status", "--porcelain=1", "-z"],
+        ]
+        assert [c.kwargs["env"]["GIT_ATTR_NOSYSTEM"] for c in calls] == ["1", "1"]
+
+    @pytest.mark.parametrize(
+        "check, error",
+        [
+            ("git_hook_disable_args", server.GitHookScanError("too many hook names")),
+            ("checkout_filter_reason", FileNotFoundError(2, "No such file", "git")),
+            ("checkout_filter_reason", subprocess.TimeoutExpired("git", 5)),
+        ],
+    )
+    def test_no_git_runs_when_a_check_cannot_finish(self, tmp_tree, check, error):
+        def fails(*_args):
+            raise error
+
+        with patch.object(server, check, fails), patch.object(server, "run_sandboxed") as run:
+            result = server._git_status(tmp_tree)
+        run.assert_not_called()
+        assert result["statuses"] == {}
+        assert str(error) in result["status_error"]
+
+    def test_no_git_runs_where_the_filter_check_refuses(self, tmp_tree):
+        """The host's answer for the repository: no status, no branch."""
+        asked = []
+        reason = "filter.x.clean"
+
+        def refuses(repo):
+            asked.append(repo)
+            return reason
+
+        with (
+            patch.object(server, "checkout_filter_reason", refuses),
+            patch.object(server, "run_sandboxed") as run,
+        ):
+            result = server._git_status(tmp_tree)
+        assert asked == [str(tmp_tree)]
+        run.assert_not_called()
+        assert (result["branch"], result["statuses"]) == ("", {})
+        assert reason in result["status_error"]
+
+
+def _real_git(argv, **kwargs):
+    """The host's ``run_sandboxed`` minus the sandbox: the real git, as given."""
+    return subprocess.run(argv, **kwargs)
+
+
+def _git(repo, *args):
+    subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        check=True,
+        capture_output=True,
+    )
+
+
+@pytest.fixture
+def marker_repo(tmp_path, monkeypatch):
+    """A committed repo, a marker path a program in its config would create, and the
+    git used here kept off this machine's own global and system config."""
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / "readme.txt").write_text("hi\n", encoding="utf-8")
+    _git(repo, "add", "readme.txt")
+    _git(repo, "commit", "-qm", "init")
+    marker = tmp_path / "RAN"
+    # Run through sh with git's own arguments after it; ':' ignores them.
+    command = f": > '{marker.as_posix()}'"
+    return repo, marker, command
+
+
+class TestGitStatusOfARepositorysOwnConfig:
+    """Real git, with the sandbox stood in: the browsed repository's own fsmonitor is
+    not run, and plain status still works."""
+
+    def test_its_fsmonitor_does_not_run(self, marker_repo):
+        repo, marker, command = marker_repo
+        _git(repo, "config", "core.fsmonitor", command)
+        (repo / "new.txt").write_text("x", encoding="utf-8")
+        # Control: this git runs the fsmonitor for a status with no pins.
+        _git(repo, "status", "--porcelain=1", "-z")
+        if not marker.exists():
+            pytest.skip("this git does not run a core.fsmonitor command on status")
+        marker.unlink()
+        with patch.object(server, "run_sandboxed", _real_git):
+            result = server._git_status(repo)
+        assert result["statuses"] == {"new.txt": "??"}
+        assert result["branch"]
+        assert not marker.exists()
+
 
 class TestSearch:
     def test_search_python_finds_match(self, tmp_tree):
@@ -861,6 +992,19 @@ class TestHTTPHandler:
     def test_read_sensitive_blocked(self, tmp_tree):
         responses = self._make_request(f"/read?path={tmp_tree}/.ssh/id_rsa")
         assert responses[0][0] == 403
+
+    @pytest.mark.parametrize("check", ["git_hook_disable_args", "checkout_filter_reason"])
+    def test_git_status_check_sandbox_unavailable(self, tmp_tree, check):
+        """A check the host cannot sandbox answers the same typed 503 as the git call."""
+
+        def _no_backend(*_args):
+            raise SandboxUnavailableError("no backend", kind="no_backend", detail="d", remedy="r")
+
+        with patch.object(server, check, _no_backend):
+            responses = self._make_request(f"/git-status?path={tmp_tree}")
+        assert [(code, body.get("code")) for code, body in responses] == [
+            (503, "sandbox_unavailable")
+        ]
 
     def test_git_status_sandbox_unavailable(self, tmp_tree):
         """No sandbox backend (``unshare`` EPERM) and

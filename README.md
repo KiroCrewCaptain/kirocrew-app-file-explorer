@@ -191,7 +191,9 @@ or use a copy of it.
 
 **There are no git marks.**
 The folder is not a git project, git is not installed on the Kiro Crew computer,
-or that computer cannot run git in Kiro Crew's safety sandbox. In each case the
+or that computer cannot run git in Kiro Crew's safety sandbox. A project whose own
+git settings name a filter program, which git would run on its files (Git LFS set
+up for that project alone, for example), gets no marks either. In each case the
 marks and the branch name simply do not appear; the page shows no message about
 it. Everything else still works.
 

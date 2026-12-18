@@ -60,8 +60,11 @@ from backend._host import (  # noqa: E402
     HOST_GAPS,
     REFUSES_EVERY_PATH,
     FileTooLargeError,
+    GitHookScanError,
     SandboxUnavailableError,
     audit,
+    checkout_filter_reason,
+    git_hook_disable_args,
     host_too_old_message,
     is_sensitive_path,
     read_bytes_nofollow,
@@ -152,6 +155,20 @@ MAX_TREE_ENTRIES = int(os.environ.get("FE_MAX_TREE_ENTRIES", 5000))
 MAX_SEARCH_RESULTS = int(os.environ.get("FE_MAX_SEARCH_RESULTS", 500))
 SEARCH_TIMEOUT_SEC = int(os.environ.get("FE_SEARCH_TIMEOUT_SEC", 15))
 GIT_TIMEOUT_SEC = int(os.environ.get("FE_GIT_TIMEOUT_SEC", 5))
+
+#: The dashboard Git panel's pins, on every git call: the browsed repository's fsmonitor
+#: and hooks folder are switched off and no global attributes file is read. The hooks
+#: its config names and its filter drivers are handled in :func:`_git_status`.
+GIT_CONFIG_PINS = (
+    "-c",
+    "core.fsmonitor=",
+    "-c",
+    f"core.hooksPath={os.devnull}",
+    "-c",
+    "diff.textconv=",
+    "-c",
+    f"core.attributesFile={os.devnull}",
+)
 
 # Allow-list of root paths (resolved). Anything outside is denied.
 #
@@ -773,10 +790,27 @@ def _git_repo_root(p: Path) -> Path | None:
 def _git_status(repo_root: Path) -> dict:
     """Return ``{branch, statuses}`` for a git repo."""
     out: dict = {"repoRoot": str(repo_root), "branch": "", "statuses": {}}
+    repo = str(repo_root)
+    # No -c reaches the system attributes file; GIT_ATTR_NOSYSTEM makes git skip it.
+    env = {**os.environ, "GIT_ATTR_NOSYSTEM": "1"}
+    try:
+        hooks = git_hook_disable_args(repo, env)
+        # ``status`` runs a content filter driver the repository's own config defines,
+        # and no -c switches off a name the repository chooses. So where the check names
+        # one, or cannot read that config, no git runs: no marks, no branch.
+        reason = checkout_filter_reason(repo)
+    except (GitHookScanError, OSError, subprocess.TimeoutExpired) as exc:
+        out["status_error"] = f"git not run: the repository's config could not be checked ({exc})"
+        return out
+    if reason:
+        out["status_error"] = f"git not run: the repository's config check answered {reason!r}"
+        return out
+    git = ["git", "-C", repo, *GIT_CONFIG_PINS, *hooks]
     try:
         # The host's sandbox, scrubbed environment and cgroup DoS ceiling.
         branch = run_sandboxed(
-            ["git", "-C", str(repo_root), "rev-parse", "--abbrev-ref", "HEAD"],
+            [*git, "rev-parse", "--abbrev-ref", "HEAD"],
+            env=env,
             capture_output=True,
             text=True,
             # git emits UTF-8 regardless of host locale, but ``text=True`` alone
@@ -793,7 +827,8 @@ def _git_status(repo_root: Path) -> dict:
         out["branch_error"] = str(exc)
     try:
         proc = run_sandboxed(
-            ["git", "-C", str(repo_root), "status", "--porcelain=1", "-z"],
+            [*git, "status", "--porcelain=1", "-z"],
+            env=env,
             capture_output=True,
             text=True,
             # Same reason as the branch call, with a sharper failure: the status

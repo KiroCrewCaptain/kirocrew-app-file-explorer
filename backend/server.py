@@ -186,15 +186,52 @@ if _HOME == Path(_HOME.anchor):  # home resolved to the filesystem root — unus
 _TMP = Path(tempfile.gettempdir()).resolve()
 
 
-def _compute_allowed_roots(home: Path, tmp: Path) -> list[Path]:
-    """Ordered allow-list of browsing roots: home, tmp, then POSIX conventions.
+def _configured_extra_roots(crew_home: Path) -> list[Path]:
+    """Read opt-in roots from the gateway's app-scoped config at startup."""
+    config = crew_home / "apps" / "file-explorer" / "data" / "config.json"
+    try:
+        with config.open(encoding="utf-8") as stream:
+            raw = stream.read(65_537)
+        if len(raw) > 65_536:
+            return []
+        settings = json.loads(raw)
+    except (OSError, ValueError, RecursionError):
+        return []
+    entries = settings.get("extraRoots") if isinstance(settings, dict) else None
+    if not isinstance(entries, list):
+        return []
+
+    roots: list[Path] = []
+    for entry in entries:
+        if not isinstance(entry, str) or not entry.strip():
+            continue
+        candidate = Path(entry)
+        if not candidate.is_absolute():
+            continue
+        if os.name == "nt" and len(candidate.drive) != 2:
+            continue  # Only ordinary local drive-letter paths, not UNC/device paths.
+        try:
+            root = candidate.resolve(strict=True)
+            if os.name == "nt" and len(root.drive) != 2:
+                continue
+            if root != Path(root.anchor) and root.is_dir():
+                roots.append(root)
+        except (OSError, RuntimeError, ValueError):
+            continue
+    return list(dict.fromkeys(roots))
+
+
+def _compute_allowed_roots(
+    home: Path, tmp: Path, extra: list[Path] | None = None,
+) -> list[Path]:
+    """Ordered allow-list: home, tmp, opted-in roots, then POSIX conventions.
 
     Order matters — the health endpoint serves this list and the frontend
     falls back to roots[0] as its default folder, so the dedupe must preserve
     insertion order (home first) rather than use a set, whose iteration order
     varies between interpreter runs.
     """
-    roots = [home, tmp]
+    roots = [home, tmp, *(extra or [])]
     if platform_compat.IS_POSIX:
         # /home, /opt and /workplace are POSIX-only conventions; on Windows they
         # resolve to nonexistent C:\home / C:\opt / C:\workplace and would be
@@ -210,7 +247,10 @@ def _compute_allowed_roots(home: Path, tmp: Path) -> list[Path]:
     return list(dict.fromkeys(p for p in roots if p.exists()))
 
 
-ALLOWED_ROOTS = _compute_allowed_roots(_HOME, _TMP)
+_crew_home = os.environ.get("KIROCREW_HOME")
+ALLOWED_ROOTS = _compute_allowed_roots(
+    _HOME, _TMP, _configured_extra_roots(Path(_crew_home)) if _crew_home else [],
+)
 
 # Default ignore patterns for tree + search
 IGNORE_DIRS = {

@@ -131,7 +131,7 @@ folder in the tree to open it, and a file to read it.
    file manager** there when you use the dashboard on the same computer; the App
    Store copy offers **Download** only.
 
-What it can reach: your home folder, the system's temporary folder and, on
+What it can reach by default: your home folder, the system's temporary folder and, on
 Linux and macOS, `/home`, `/opt` and `/workplace` where they exist. A link that
 points outside those places is refused, and so is a file with more than one name
 on disk (a hard link), because one of its names could be outside them. Sign-in folders such as `.ssh`, `.aws`,
@@ -139,6 +139,26 @@ on disk (a hard link), because one of its names could be outside them. Sign-in f
 Crew's own data folder only the workspace, uploads, skills, artifacts, apps,
 app-sources, workflows, pods, logs and crons folders are shown, plus each
 crewmate's own working files under members (its notes, drafts and briefing).
+
+### Let Files open a directory on another drive
+
+A gateway operator can opt in to specific additional directories. In the
+gateway machine's Kiro Crew data directory (`KIROCREW_HOME`, usually
+`~/.kiro/crew`), add an `extraRoots` array to the File Explorer app's existing
+`apps/file-explorer/data/config.json`, preserving any other settings:
+
+```json
+{
+  "extraRoots": ["D:/Projects/Example"]
+}
+```
+
+Restart the Files backend (disable and re-enable Files, or restart the gateway)
+and open that folder using the Files path bar. Entries must be existing absolute
+directory paths; filesystem roots and Windows UNC/device paths are not accepted.
+Use narrowly scoped folders you intend to make visible to the dashboard users.
+The same read-only, link and sensitive-path rules still apply. Omit the setting,
+or use an empty list and restart Files, to keep only the default roots.
 
 ## Settings & data
 

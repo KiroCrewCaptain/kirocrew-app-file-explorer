@@ -155,7 +155,8 @@ and create `browsing-roots.json` in it with a text editor:
 
 Then switch Files off and on again in **Apps → Library** and type the folder in the
 path bar. Make the file yourself: agents can read it but Kiro Crew does not let them
-change it, so an agent cannot give itself more folders.
+change it, so an agent cannot give itself more folders. If the file is already there
+and you did not make it, delete it.
 
 - Name each folder by its full path, and only folders you want everyone who uses the
   dashboard to see. The rules above still apply inside them.

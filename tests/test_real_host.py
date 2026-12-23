@@ -10,6 +10,7 @@ CI's host contract job installs Kiro Crew at the level the app requires and sets
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -96,6 +97,29 @@ class TestTheGatewaysReads(unittest.TestCase):
             self.skipTest(f"this filesystem has no hardlinks: {exc}")
         results = self.server._search_python(self.root, "needle", "", "")
         self.assertEqual([Path(r["file"]).name for r in results], ["plain.txt"])
+
+    def test_the_operators_list_is_read_and_a_second_name_for_it_refused(self) -> None:
+        crew, project = self.root / "crew", self.root / "project"
+        project.mkdir()
+        listing = crew / self.server._ROOTS_FILE
+        listing.parent.mkdir(parents=True)
+        listing.write_text(json.dumps({"extraRoots": [str(project)]}), encoding="utf-8")
+        self.assertEqual(self.server._configured_extra_roots(crew), [project])
+        try:
+            os.link(listing, self.root / "alias.json")
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"this filesystem has no hardlinks: {exc}")
+        self.assertEqual(self.server._configured_extra_roots(crew), [])
+
+    def test_the_gateway_accepts_the_folder_agents_can_only_read(self) -> None:
+        from kiro_crew.apps.agent_readonly_dirs import declaration_errors, valid_entries
+
+        manifest = json.loads(
+            (Path(__file__).resolve().parents[1] / "app.json").read_text(encoding="utf-8")
+        )
+        declared = manifest["agentReadOnlyDirs"]
+        self.assertEqual(declaration_errors(declared), [])
+        self.assertEqual(valid_entries(declared), ("operator",))
 
     def test_a_bare_name_is_never_vetted(self) -> None:
         self.assertIsNone(self.server.vetted_executable("rg"))

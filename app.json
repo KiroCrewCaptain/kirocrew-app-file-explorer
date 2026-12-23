@@ -39,6 +39,9 @@
       "/apps/file-explorer/api"
     ]
   },
+  "agentReadOnlyDirs": [
+    "operator"
+  ],
   "backend": {
     "entryPoint": "backend/server.py",
     "port": "auto",

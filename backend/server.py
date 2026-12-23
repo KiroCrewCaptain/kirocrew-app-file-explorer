@@ -575,6 +575,11 @@ _ROOTS_FILE = Path("apps", "file-explorer", "data", "operator", "browsing-roots.
 _MAX_ROOTS_FILE_BYTES = 65_536
 
 
+def _same_or_below(path: Path, folder: Path) -> bool:
+    """Whether *path* is *folder* on disk, or lies below it, however either is spelled."""
+    return any(os.path.samefile(step, folder) for step in (path, *path.parents))
+
+
 def _configured_root(entry: object, crew_home: Path) -> Path:
     """*entry* of the operator's list as a browsing root; ``ValueError`` says why it is none."""
     if not isinstance(entry, str) or not entry.strip():
@@ -594,8 +599,10 @@ def _configured_root(entry: object, crew_home: Path) -> Path:
     if _is_sensitive(root):
         raise ValueError("it is a sensitive location")
     # The data home's own rules go by its usual names, so one kept elsewhere is no root.
+    # Compared as folders, not as text: one folder can have several spellings, for example
+    # another letter case on a Mac.
     crew = crew_home.resolve()
-    if _is_within(root, crew) or _is_within(crew, root):
+    if _same_or_below(root, crew) or _same_or_below(crew, root):
         raise ValueError("it is inside Kiro Crew's data folder, or holds it")
     return root
 

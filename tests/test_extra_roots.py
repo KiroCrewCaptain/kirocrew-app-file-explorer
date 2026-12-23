@@ -183,6 +183,31 @@ def test_a_folder_that_holds_or_is_in_the_data_folder_is_ignored(crew, project, 
         _ignored(crew, project, caplog, str(entry), "Kiro Crew's data folder")
 
 
+def test_the_data_folder_is_ignored_in_another_letter_case(crew, project, caplog):
+    """A volume that ignores case takes both spellings, and only the disk knows it is one."""
+    other = crew.with_name(crew.name.swapcase())
+    if not other.exists():
+        pytest.skip("this volume keeps letter cases apart")
+    for entry in (other, other / "apps"):
+        caplog.clear()
+        _ignored(crew, project, caplog, str(entry), "Kiro Crew's data folder")
+    caplog.clear()
+    _ignored(other, project, caplog, str(crew), "Kiro Crew's data folder")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a folder link")
+def test_the_data_folder_is_compared_as_a_folder_and_not_as_text(tmp_path):
+    """Two spellings of one folder, on every volume: a link stands in for the second one."""
+    home = tmp_path / "crew"
+    (home / "apps").mkdir(parents=True)
+    other = tmp_path / "other spelling"
+    _link(other, home)
+    assert server._same_or_below(other, home)
+    assert server._same_or_below(other / "apps", home)
+    assert server._same_or_below(home / "apps", other)
+    assert not server._same_or_below(home, other / "apps")
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="network and device paths are Windows'")
 @pytest.mark.parametrize("entry", ["\\\\server\\share\\folder", "\\\\?\\C:\\Windows"])
 def test_a_network_or_device_path_is_ignored(crew, project, caplog, entry):

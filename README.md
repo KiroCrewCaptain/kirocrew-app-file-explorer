@@ -140,12 +140,12 @@ Crew's own data folder only the workspace, uploads, skills, artifacts, apps,
 app-sources, workflows, pods, logs and crons folders are shown, plus each
 crewmate's own working files under members (its notes, drafts and briefing).
 
-### Let Files open a directory on another drive
+### Let Files open a folder somewhere else
 
-A gateway operator can opt in to specific additional directories. In the
-gateway machine's Kiro Crew data directory (`KIROCREW_HOME`, usually
-`~/.kiro/crew`), add an `extraRoots` array to the File Explorer app's existing
-`apps/file-explorer/data/config.json`, preserving any other settings:
+The person who runs Kiro Crew can add folders to that list, for example a project
+on another drive. In Kiro Crew's data folder (`~/.kiro/crew` unless you moved it),
+open `apps/file-explorer/data`, make a folder named `operator` if there is none,
+and create `browsing-roots.json` in it with a text editor:
 
 ```json
 {
@@ -153,16 +153,20 @@ gateway machine's Kiro Crew data directory (`KIROCREW_HOME`, usually
 }
 ```
 
-Restart the Files backend (disable and re-enable Files, or restart the gateway)
-and open that folder using the Files path bar. Entries must be existing absolute
-directory paths; filesystem roots and Windows UNC/device paths are not accepted.
-Use narrowly scoped folders you intend to make visible to the dashboard users.
-The same read-only, link and sensitive-path rules still apply. Omit the setting,
-or use an empty list and restart Files, to keep only the default roots.
+Then switch Files off and on again in **Apps → Library** and type the folder in the
+path bar. Make the file yourself: agents can read it but Kiro Crew does not let them
+change it, so an agent cannot give itself more folders.
+
+- Name each folder by its full path, and only folders you want everyone who uses the
+  dashboard to see. The rules above still apply inside them.
+- An entry is ignored, and the app's log says why, when the folder does not exist,
+  is a whole drive, is a network path, is reached through a link, is a sign-in
+  folder, or is inside Kiro Crew's data folder or holds it.
+- Without the file, or when it cannot be read, only the places above can be opened.
 
 ## Settings & data
 
-- **Where your data lives:** Files keeps no data of its own. Your open tabs and
+- **Where your data lives:** Files saves no data of its own. Your open tabs and
   folders are remembered by your browser (and, while Files comes with Kiro Crew,
   by Kiro Crew so they follow you to another browser).
 - **What leaves your computer:** nothing. Files reads files on the Kiro Crew
@@ -177,8 +181,8 @@ or use an empty list and restart Files, to keep only the default roots.
 - **Turn it off:** **Apps → Library**, open the **⋯** menu on Files, choose
   **Disable**.
 - **Remove it** (once it is installed from the App Store): the same menu,
-  **Uninstall**. There is no app data to keep or delete. The copy that comes with
-  Kiro Crew can be switched off but not removed.
+  **Uninstall**. The only app data is your own list of extra folders, if you made one. The
+  copy that comes with Kiro Crew can be switched off but not removed.
 
 ## Troubleshooting / FAQ
 

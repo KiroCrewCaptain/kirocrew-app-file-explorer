@@ -1,42 +1,192 @@
-"""Operator-configured browsing roots leave the existing read gates intact."""
+"""The operator's additional browsing roots: where the list lives and what it can add.
+
+The list is in the one folder this app declares in ``agentReadOnlyDirs``, so an agent can
+read it and not write it. Whatever is wrong with it, the default roots stand, and the
+existing read gates still judge every path inside an added root.
+"""
 
 import json
+import logging
+import os
+import sys
 from pathlib import Path
 
 import pytest
 
 from backend import server
 
-
-def _write_config(crew_home, roots):
-    config = crew_home / "apps" / "file-explorer" / "data" / "config.json"
-    config.parent.mkdir(parents=True, exist_ok=True)
-    config.write_text(json.dumps({"extraRoots": roots}), encoding="utf-8")
-    return config
+APP_ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_extra_roots_from_gateway_app_config(tmp_path):
-    project = tmp_path / "project folder"
-    project.mkdir()
-    plain_file = tmp_path / "file.txt"
-    plain_file.touch()
-    _write_config(tmp_path, [
-        str(project), str(project), project.anchor, ".", str(plain_file),
-        str(tmp_path / "missing"), None,
-    ])
+@pytest.fixture(autouse=True)
+def _host_stand_ins(monkeypatch):
+    """The SDK's prefix read, minus its link checks, and a small credential fence."""
 
-    assert server._configured_extra_roots(tmp_path) == [project.resolve()]
+    def _read(path, n):
+        try:
+            return Path(path).read_bytes()[:n]
+        except OSError:
+            return None
 
-
-@pytest.mark.parametrize("raw", ("{", "[]", '{"extraRoots": "not a list"}'))
-def test_invalid_config_keeps_defaults(tmp_path, raw):
-    config = _write_config(tmp_path, [])
-    config.write_text(raw, encoding="utf-8")
-    assert server._configured_extra_roots(tmp_path) == []
+    monkeypatch.setattr(server, "read_prefix_nofollow", _read)
+    monkeypatch.setattr(server, "is_sensitive_path", lambda path: "vault" in Path(path).parts)
 
 
-def test_missing_config_keeps_defaults(tmp_path):
-    assert server._configured_extra_roots(tmp_path) == []
+@pytest.fixture
+def crew(tmp_path):
+    home = tmp_path / "crew"
+    (home / server._ROOTS_FILE).parent.mkdir(parents=True)
+    return home
+
+
+@pytest.fixture
+def project(tmp_path):
+    folder = tmp_path / "project folder"
+    folder.mkdir()
+    return folder
+
+
+def _write(crew, content):
+    text = content if isinstance(content, str) else json.dumps({"extraRoots": content})
+    (crew / server._ROOTS_FILE).write_text(text, encoding="utf-8")
+
+
+def _link(at, to):
+    try:
+        at.symlink_to(to, target_is_directory=Path(to).is_dir())
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"no symbolic links here: {exc}")
+
+
+def test_a_listed_folder_becomes_a_root_once(crew, project, caplog):
+    _write(crew, [str(project), str(project)])
+    assert server._configured_extra_roots(crew) == [project]
+    assert caplog.records == []
+
+
+def test_the_list_lives_in_the_folder_agents_can_only_read():
+    manifest = json.loads((APP_ROOT / "app.json").read_text(encoding="utf-8"))
+    assert manifest["agentReadOnlyDirs"] == ["operator"]
+    data = Path("apps", manifest["name"], "data")
+    assert server._ROOTS_FILE.parent == data / "operator"
+
+
+def test_the_apps_config_file_adds_nothing(crew, project):
+    """Agents and the gateway's app-config route can write ``config.json``."""
+    config = crew / "apps" / "file-explorer" / "data" / "config.json"
+    config.write_text(json.dumps({"extraRoots": [str(project)]}), encoding="utf-8")
+    assert server._configured_extra_roots(crew) == []
+
+
+def test_the_page_can_send_nothing_but_reads():
+    verbs = {name for name in dir(server.FileExplorerHandler) if name.startswith("do_")}
+    assert verbs <= {"do_GET", "do_HEAD", "do_OPTIONS"}
+
+
+def test_no_list_means_the_default_roots_and_no_log_line(crew, tmp_path, caplog):
+    assert server._configured_extra_roots(crew) == []
+    assert server._configured_extra_roots(tmp_path / "no-crew-home") == []
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["{", "[]", "{}", '{"extraRoots": "/srv"}', '{"extraRoots": null}', "[" * 60_000, " " * 70_000],
+    ids=["not-json", "not-an-object", "no-key", "a-string", "null", "too-deep", "too-long"],
+)
+def test_a_malformed_list_is_ignored_with_a_log_line(crew, caplog, content):
+    _write(crew, content)
+    assert server._configured_extra_roots(crew) == []
+    assert "ignoring the list of additional folders" in caplog.text
+
+
+def test_an_unreadable_list_is_ignored_with_a_log_line(crew, project, caplog, monkeypatch):
+    """The SDK's read also answers ``None`` for a second hard link to the file."""
+    _write(crew, [str(project)])
+    monkeypatch.setattr(server, "read_prefix_nofollow", lambda path, n: None)
+    assert server._configured_extra_roots(crew) == []
+    assert "it cannot be read" in caplog.text
+
+
+@pytest.mark.parametrize("linked", ["file", "folder"])
+def test_a_list_reached_through_a_link_is_ignored(crew, project, tmp_path, caplog, linked):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    listing = crew / server._ROOTS_FILE
+    (elsewhere / listing.name).write_text(
+        json.dumps({"extraRoots": [str(project)]}), encoding="utf-8"
+    )
+    if linked == "file":
+        _link(listing, elsewhere / listing.name)
+    else:
+        listing.parent.rmdir()
+        _link(listing.parent, elsewhere)
+    assert server._configured_extra_roots(crew) == []
+    assert "reached through a link" in caplog.text
+
+
+def _ignored(crew, project, caplog, entry, reason):
+    """*entry* is dropped with *reason* in the log, and the good entry beside it stands."""
+    _write(crew, [entry, str(project)])
+    assert server._configured_extra_roots(crew) == [project]
+    (record,) = caplog.records
+    assert record.levelno == logging.WARNING
+    assert reason in record.getMessage()
+
+
+@pytest.mark.parametrize("entry", [None, 7, "", "  ", ["/srv"], {"path": "/srv"}])
+def test_a_malformed_entry_is_ignored(crew, project, caplog, entry):
+    _ignored(crew, project, caplog, entry, "it is not a folder path")
+
+
+@pytest.mark.parametrize("entry", [".", "project folder", "../project folder", "~/project"])
+def test_a_relative_path_is_ignored(crew, project, caplog, monkeypatch, entry):
+    monkeypatch.chdir(project.parent)
+    _ignored(crew, project, caplog, entry, "it is not an absolute path")
+
+
+def test_a_path_that_does_not_exist_is_ignored(crew, project, caplog):
+    _ignored(crew, project, caplog, str(project / "missing"), "missing")
+
+
+def test_a_file_is_ignored(crew, project, caplog):
+    (project / "file.txt").touch()
+    _ignored(crew, project, caplog, str(project / "file.txt"), "it is not a folder")
+
+
+def test_a_whole_drive_is_ignored(crew, project, caplog):
+    _ignored(crew, project, caplog, project.anchor, "it is a whole drive")
+
+
+@pytest.mark.parametrize("below", ["", "sub"], ids=["the-link", "below-the-link"])
+def test_a_link_that_leads_elsewhere_is_ignored(crew, project, tmp_path, caplog, below):
+    (tmp_path / "elsewhere" / "sub").mkdir(parents=True)
+    _link(tmp_path / "link", tmp_path / "elsewhere")
+    _ignored(crew, project, caplog, str(tmp_path / "link" / below), "it leads to")
+
+
+def test_a_path_with_a_parent_step_is_ignored(crew, project, caplog):
+    entry = os.path.join(str(project), "..", project.name)
+    _ignored(crew, project, caplog, entry, "it leads to")
+
+
+@pytest.mark.parametrize("name", [".ssh", ".AWS", "vault"])
+def test_a_sensitive_location_is_ignored(crew, project, tmp_path, caplog, name):
+    """By this app's own folder names and by the gateway's credential fence."""
+    (tmp_path / name).mkdir()
+    _ignored(crew, project, caplog, str(tmp_path / name), "it is a sensitive location")
+
+
+def test_a_folder_that_holds_or_is_in_the_data_folder_is_ignored(crew, project, caplog):
+    for entry in (crew, crew / "apps", crew.parent):
+        caplog.clear()
+        _ignored(crew, project, caplog, str(entry), "Kiro Crew's data folder")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="network and device paths are Windows'")
+@pytest.mark.parametrize("entry", ["\\\\server\\share\\folder", "\\\\?\\C:\\Windows"])
+def test_a_network_or_device_path_is_ignored(crew, project, caplog, entry):
+    _ignored(crew, project, caplog, entry, "it is not on a drive letter")
 
 
 def test_extra_roots_follow_home_and_temp(tmp_path, monkeypatch):
@@ -44,29 +194,21 @@ def test_extra_roots_follow_home_and_temp(tmp_path, monkeypatch):
     for folder in (home, temp, project):
         folder.mkdir()
     monkeypatch.setattr(server.platform_compat, "IS_POSIX", False)
-    assert server._compute_allowed_roots(home, temp, [home, project]) == [
-        home, temp, project,
-    ]
+    assert server._compute_allowed_roots(home, temp, [home, project]) == [home, temp, project]
     assert server._compute_allowed_roots(home, temp) == [home, temp]
 
 
-def test_configured_root_still_uses_read_gates(tmp_path, monkeypatch):
-    project = tmp_path / "project"
-    project.mkdir()
+def test_an_added_root_still_uses_the_read_gates(crew, project, tmp_path, monkeypatch):
     public = project / "readme.txt"
-    public.touch()
     secret = project / ".ssh" / "id_rsa"
-    secret.parent.mkdir()
-    secret.touch()
     sibling = tmp_path / "sibling.txt"
-    sibling.touch()
+    secret.parent.mkdir()
+    for path in (public, secret, sibling):
+        path.touch()
+    _write(crew, [str(project)])
+    monkeypatch.setattr(server, "ALLOWED_ROOTS", server._configured_extra_roots(crew))
 
-    _write_config(tmp_path, [str(project)])
-    monkeypatch.setattr(server, "ALLOWED_ROOTS", server._configured_extra_roots(tmp_path))
-    # Stand in for SDK availability only; the sensitive-path rule is retained.
-    monkeypatch.setattr(server, "is_sensitive_path", lambda path: ".ssh" in Path(path).parts)
-
-    assert server._safe_path(str(public)) == public.resolve()
+    assert server._safe_path(str(public)) == public
     for denied in (secret, sibling):
         with pytest.raises(server.PathError):
             server._safe_path(str(denied))

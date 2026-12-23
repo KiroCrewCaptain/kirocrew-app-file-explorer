@@ -21,7 +21,8 @@ the root since KiroCrew strips the prefix):
 
 Path safety: callers may only access paths under the user's home dir or the
 system temp dir on any OS, plus ``/home/``, ``/opt/`` and ``/workplace/`` on
-POSIX (after symlink resolution).  Paths outside the allow-list return 403.
+POSIX (after symlink resolution), and the folders the gateway's operator lists in
+``_ROOTS_FILE``.  Paths outside the allow-list return 403.
 
 ``/workplace`` is a top-level workspace mount present on some hosts; it is
 included only when it exists and is subject to the same guarantees as every
@@ -186,44 +187,7 @@ if _HOME == Path(_HOME.anchor):  # home resolved to the filesystem root — unus
 _TMP = Path(tempfile.gettempdir()).resolve()
 
 
-def _configured_extra_roots(crew_home: Path) -> list[Path]:
-    """Read opt-in roots from the gateway's app-scoped config at startup."""
-    config = crew_home / "apps" / "file-explorer" / "data" / "config.json"
-    try:
-        with config.open(encoding="utf-8") as stream:
-            raw = stream.read(65_537)
-        if len(raw) > 65_536:
-            return []
-        settings = json.loads(raw)
-    except (OSError, ValueError, RecursionError):
-        return []
-    entries = settings.get("extraRoots") if isinstance(settings, dict) else None
-    if not isinstance(entries, list):
-        return []
-
-    roots: list[Path] = []
-    for entry in entries:
-        if not isinstance(entry, str) or not entry.strip():
-            continue
-        candidate = Path(entry)
-        if not candidate.is_absolute():
-            continue
-        if os.name == "nt" and len(candidate.drive) != 2:
-            continue  # Only ordinary local drive-letter paths, not UNC/device paths.
-        try:
-            root = candidate.resolve(strict=True)
-            if os.name == "nt" and len(root.drive) != 2:
-                continue
-            if root != Path(root.anchor) and root.is_dir():
-                roots.append(root)
-        except (OSError, RuntimeError, ValueError):
-            continue
-    return list(dict.fromkeys(roots))
-
-
-def _compute_allowed_roots(
-    home: Path, tmp: Path, extra: list[Path] | None = None,
-) -> list[Path]:
+def _compute_allowed_roots(home: Path, tmp: Path, extra: list[Path] | None = None) -> list[Path]:
     """Ordered allow-list: home, tmp, opted-in roots, then POSIX conventions.
 
     Order matters — the health endpoint serves this list and the frontend
@@ -246,11 +210,6 @@ def _compute_allowed_roots(
     # De-dupe and only keep ones that exist
     return list(dict.fromkeys(p for p in roots if p.exists()))
 
-
-_crew_home = os.environ.get("KIROCREW_HOME")
-ALLOWED_ROOTS = _compute_allowed_roots(
-    _HOME, _TMP, _configured_extra_roots(Path(_crew_home)) if _crew_home else [],
-)
 
 # Default ignore patterns for tree + search
 IGNORE_DIRS = {
@@ -605,6 +564,80 @@ def _is_sensitive(p: Path) -> bool:
         if not _is_safe_crew_subdir(p.parts[after]):
             return True
     return is_sensitive_path(str(p))
+
+
+#: The operator's list of additional browsing roots, below the data home. Its folder is
+#: this app's one ``agentReadOnlyDirs`` entry in ``app.json``: the gateway lets agents read
+#: it and refuses their writes, so an agent cannot widen what Files reaches. Not the app's
+#: ``config.json``, which agents and the gateway's app-config route can write. Nothing in
+#: this backend writes it.
+_ROOTS_FILE = Path("apps", "file-explorer", "data", "operator", "browsing-roots.json")
+_MAX_ROOTS_FILE_BYTES = 65_536
+
+
+def _configured_root(entry: object, crew_home: Path) -> Path:
+    """*entry* of the operator's list as a browsing root; ``ValueError`` says why it is none."""
+    if not isinstance(entry, str) or not entry.strip():
+        raise ValueError("it is not a folder path")
+    named = Path(entry)
+    if not named.is_absolute():
+        raise ValueError("it is not an absolute path")
+    if os.name == "nt" and len(named.drive) != 2:
+        raise ValueError("it is not on a drive letter")
+    root = platform_compat.strip_extended_length_prefix(named.resolve(strict=True))
+    if os.path.normcase(root) != os.path.normcase(named):
+        raise ValueError(f"it leads to {str(root)!r}; name that folder itself if you mean it")
+    if root == Path(root.anchor):
+        raise ValueError("it is a whole drive")
+    if not root.is_dir():
+        raise ValueError("it is not a folder")
+    if _is_sensitive(root):
+        raise ValueError("it is a sensitive location")
+    # The data home's own rules go by its usual names, so one kept elsewhere is no root.
+    crew = crew_home.resolve()
+    if _is_within(root, crew) or _is_within(crew, root):
+        raise ValueError("it is inside Kiro Crew's data folder, or holds it")
+    return root
+
+
+def _configured_extra_roots(crew_home: Path) -> list[Path]:
+    """The folders the operator's list adds, read once at startup.
+
+    Without a list there are none. A list that cannot be read, or an entry that is no usable
+    folder, is ignored with a log line, so the default roots always stand.
+    """
+    listing = crew_home / _ROOTS_FILE
+    if not os.path.lexists(listing):
+        return []
+    try:
+        if listing.resolve(strict=True) != crew_home.resolve(strict=True) / _ROOTS_FILE:
+            raise ValueError("it is reached through a link")
+        raw = read_prefix_nofollow(str(listing), _MAX_ROOTS_FILE_BYTES + 1)
+        if raw is None:
+            raise ValueError("it cannot be read")
+        if len(raw) > _MAX_ROOTS_FILE_BYTES:
+            raise ValueError(f"it is over {_MAX_ROOTS_FILE_BYTES} bytes")
+        settings = json.loads(raw.decode("utf-8-sig"))
+        entries = settings.get("extraRoots") if isinstance(settings, dict) else None
+        if not isinstance(entries, list):
+            raise ValueError('it has no "extraRoots" list')
+    except (OSError, RuntimeError, ValueError) as exc:
+        logger.warning("ignoring the list of additional folders %s: %s", listing, exc)
+        return []
+
+    roots: list[Path] = []
+    for entry in entries:
+        try:
+            roots.append(_configured_root(entry, crew_home))
+        except (OSError, RuntimeError, ValueError) as exc:
+            logger.warning("ignoring %.200r in %s: %s", entry, listing, exc)
+    return list(dict.fromkeys(roots))
+
+
+_crew_home = os.environ.get("KIROCREW_HOME")
+ALLOWED_ROOTS = _compute_allowed_roots(
+    _HOME, _TMP, _configured_extra_roots(Path(_crew_home)) if _crew_home else []
+)
 
 
 def _kirocrew_safe_children(kirocrew_dir: Path) -> list[dict]:

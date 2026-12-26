@@ -111,15 +111,44 @@ class TestTheGatewaysReads(unittest.TestCase):
             self.skipTest(f"this filesystem has no hardlinks: {exc}")
         self.assertEqual(self.server._configured_extra_roots(crew), [])
 
-    def test_the_gateway_accepts_the_folder_agents_can_only_read(self) -> None:
-        from kiro_crew.apps.agent_readonly_dirs import declaration_errors, valid_entries
+    def test_the_app_reads_its_list_and_its_routes_refuse_it(self) -> None:
+        """The gateway's own check covers the masked folder, in this process too."""
+        from kiro_crew.apps import credential_masks
+
+        crew, project = self.root / "crew", self.root / "project"
+        project.mkdir()
+        listing = crew / self.server._ROOTS_FILE
+        listing.parent.mkdir(parents=True)
+        listing.write_text(json.dumps({"extraRoots": [str(project)]}), encoding="utf-8")
+        (listing.parent.parent / "extraRoots.txt").write_text("extraRoots", encoding="utf-8")
+        shutil.copy(Path(__file__).resolve().parents[1] / "app.json", listing.parents[2])
+        with patch.dict(os.environ, {"KIROCREW_HOME": str(crew)}):
+            credential_masks.clear_cache()
+            self.addCleanup(credential_masks.clear_cache)
+            self.assertEqual(self.server._configured_extra_roots(crew), [project])
+            for target in (listing, listing.parent):
+                for route in ("read", "tree", "resolve", "search"):
+                    with self.subTest(route=route, target=target.name):
+                        status, body = self._get(f"/{route}?path={target}&q=extraRoots")
+                        self.assertEqual(status, 403, body)
+            data = listing.parent.parent
+            status, body = self._get(f"/tree?path={data}&depth=4")
+            self.assertEqual(status, 200, body)
+            self.assertNotIn(listing.name, json.dumps(body))
+            status, body = self._get(f"/complete?path={listing.parent}/&kind=all")
+            self.assertEqual(body["entries"], [])
+            found = self.server._search_python(data, "extraRoots", "", "")
+            self.assertEqual([Path(row["file"]).name for row in found], ["extraRoots.txt"])
+
+    def test_the_gateway_accepts_the_folder_agents_cannot_see(self) -> None:
+        from kiro_crew.apps.credential_masks import declaration_errors, valid_entries
 
         manifest = json.loads(
             (Path(__file__).resolve().parents[1] / "app.json").read_text(encoding="utf-8")
         )
-        declared = manifest["agentReadOnlyDirs"]
+        declared = manifest["credentialMasks"]
         self.assertEqual(declaration_errors(declared), [])
-        self.assertEqual(valid_entries(declared), ("operator",))
+        self.assertEqual(valid_entries(declared), ("operator/",))
 
     def test_a_bare_name_is_never_vetted(self) -> None:
         self.assertIsNone(self.server.vetted_executable("rg"))

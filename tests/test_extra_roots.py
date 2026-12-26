@@ -1,7 +1,7 @@
 """The operator's additional browsing roots: where the list lives and what it can add.
 
-The list is in the one folder this app declares in ``agentReadOnlyDirs``, so an agent can
-read it and not write it. Whatever is wrong with it, the default roots stand, and the
+The list is in the one folder this app declares in ``credentialMasks``, so an agent can
+neither read nor write it. Whatever is wrong with it, the default roots stand, and the
 existing read gates still judge every path inside an added root.
 """
 
@@ -20,15 +20,8 @@ APP_ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture(autouse=True)
 def _host_stand_ins(monkeypatch):
-    """The SDK's prefix read, minus its link checks, and a small credential fence."""
-
-    def _read(path, n):
-        try:
-            return Path(path).read_bytes()[:n]
-        except OSError:
-            return None
-
-    monkeypatch.setattr(server, "read_prefix_nofollow", _read)
+    """The SDK's reads refuse a masked path, and a small credential fence."""
+    monkeypatch.setattr(server, "read_prefix_nofollow", lambda path, n: None)
     monkeypatch.setattr(server, "is_sensitive_path", lambda path: "vault" in Path(path).parts)
 
 
@@ -64,9 +57,10 @@ def test_a_listed_folder_becomes_a_root_once(crew, project, caplog):
     assert caplog.records == []
 
 
-def test_the_list_lives_in_the_folder_agents_can_only_read():
+def test_the_list_lives_in_the_folder_agents_cannot_see():
     manifest = json.loads((APP_ROOT / "app.json").read_text(encoding="utf-8"))
-    assert manifest["agentReadOnlyDirs"] == ["operator"]
+    assert manifest["credentialMasks"] == ["operator/"]
+    assert "agentReadOnlyDirs" not in manifest
     data = Path("apps", manifest["name"], "data")
     assert server._ROOTS_FILE.parent == data / "operator"
 
@@ -100,10 +94,17 @@ def test_a_malformed_list_is_ignored_with_a_log_line(crew, caplog, content):
     assert "ignoring the list of additional folders" in caplog.text
 
 
-def test_an_unreadable_list_is_ignored_with_a_log_line(crew, project, caplog, monkeypatch):
-    """The SDK's read also answers ``None`` for a second hard link to the file."""
-    _write(crew, [str(project)])
-    monkeypatch.setattr(server, "read_prefix_nofollow", lambda path, n: None)
+@pytest.mark.parametrize("how", ["a-second-name", "a-folder"])
+def test_an_unreadable_list_is_ignored_with_a_log_line(crew, project, tmp_path, caplog, how):
+    listing = crew / server._ROOTS_FILE
+    if how == "a-folder":
+        listing.mkdir()
+    else:
+        _write(crew, [str(project)])
+        try:
+            os.link(listing, tmp_path / "alias.json")
+        except (OSError, NotImplementedError) as exc:
+            pytest.skip(f"no hard links here: {exc}")
     assert server._configured_extra_roots(crew) == []
     assert "it cannot be read" in caplog.text
 
@@ -237,3 +238,15 @@ def test_an_added_root_still_uses_the_read_gates(crew, project, tmp_path, monkey
     for denied in (secret, sibling):
         with pytest.raises(server.PathError):
             server._safe_path(str(denied))
+
+
+def test_the_tree_never_lists_inside_a_folder_the_gate_refuses(tmp_path, monkeypatch):
+    (tmp_path / "data" / "vault").mkdir(parents=True)
+    (tmp_path / "data" / "vault" / "list.json").touch()
+    (tmp_path / "data" / "plain").mkdir()
+    (tmp_path / "data" / "plain" / "note.md").touch()
+    monkeypatch.setattr(server, "ALLOWED_ROOTS", [tmp_path])
+    entries, _ = server._list_dir(tmp_path, depth=4)
+    rows = {row["name"]: row for row in entries[0]["children"]}
+    assert [row["name"] for row in rows["plain"]["children"]] == ["note.md"]
+    assert "children" not in rows["vault"]

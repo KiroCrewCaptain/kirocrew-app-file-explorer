@@ -567,12 +567,36 @@ def _is_sensitive(p: Path) -> bool:
 
 
 #: The operator's list of additional browsing roots, below the data home. Its folder is
-#: this app's one ``agentReadOnlyDirs`` entry in ``app.json``: the gateway lets agents read
-#: it and refuses their writes, so an agent cannot widen what Files reaches. Not the app's
-#: ``config.json``, which agents and the gateway's app-config route can write. Nothing in
-#: this backend writes it.
+#: this app's one ``credentialMasks`` entry in ``app.json``: the gateway hides it from every
+#: agent, to read and to write, and gives it back to this backend alone, so an agent cannot
+#: widen what Files reaches. Not the app's ``config.json``, which agents and the gateway's
+#: app-config route can write. Nothing in this backend writes it, and its own routes refuse
+#: it, since the gateway's sensitive-path check covers a masked folder.
 _ROOTS_FILE = Path("apps", "file-explorer", "data", "operator", "browsing-roots.json")
 _MAX_ROOTS_FILE_BYTES = 65_536
+
+
+def _read_own_file(path: Path, n: int) -> bytes | None:
+    """At most the first *n* bytes of a file of this app's own; ``None`` when refused.
+
+    Opened directly, not through ``read_prefix_nofollow``: that gate refuses every path an
+    installed app declares in ``credentialMasks``, this app's own included. A link at the
+    final name, a second hard link and anything but a regular file are refused here.
+    """
+    flags = os.O_RDONLY
+    for name in ("O_NOFOLLOW", "O_NONBLOCK", "O_BINARY"):
+        flags |= getattr(os, name, 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            return None
+        return os.read(fd, n)
+    finally:
+        os.close(fd)
 
 
 def _same_or_below(path: Path, folder: Path) -> bool:
@@ -619,7 +643,7 @@ def _configured_extra_roots(crew_home: Path) -> list[Path]:
     try:
         if listing.resolve(strict=True) != crew_home.resolve(strict=True) / _ROOTS_FILE:
             raise ValueError("it is reached through a link")
-        raw = read_prefix_nofollow(str(listing), _MAX_ROOTS_FILE_BYTES + 1)
+        raw = _read_own_file(listing, _MAX_ROOTS_FILE_BYTES + 1)
         if raw is None:
             raise ValueError("it cannot be read")
         if len(raw) > _MAX_ROOTS_FILE_BYTES:
@@ -799,8 +823,11 @@ def _list_dir(p: Path, depth: int = 1, ignore: bool = True) -> tuple[list[dict],
                     resolved_child = child.resolve()
                 except OSError:
                     resolved_child = None
-                if resolved_child is not None and any(
-                    _is_within(resolved_child, root) for root in ALLOWED_ROOTS
+                # What is in a folder the read gate refuses is not listed.
+                if (
+                    resolved_child is not None
+                    and any(_is_within(resolved_child, root) for root in ALLOWED_ROOTS)
+                    and not _is_sensitive(resolved_child)
                 ):
                     meta["children"] = walk(child, rem - 1)
             items.append(meta)

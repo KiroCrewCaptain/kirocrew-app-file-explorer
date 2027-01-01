@@ -335,6 +335,7 @@ class TestTheBackend(unittest.TestCase):
         manifest = _manifest()
         for key in (
             "iconPath",
+            "iconPathDark",
             "heroImage",
             "heroImageDark",
             "heroImageDetail",

@@ -144,7 +144,7 @@ export default function FileExplorerPage() {
     enabled: !!activeFolder?.rootPath && initialized,
   })
 
-  // ── Git status (React Query — derived via useMemo, no local state) ──
+  // ── Git status (React Query — derived at render, no local state) ──
   const { data: rootGitData } = useQuery({
     queryKey: ['file-explorer', 'git-status', activeFolder?.rootPath],
     queryFn: () => fileExplorerApi.gitStatus(activeFolder!.rootPath),
@@ -173,18 +173,12 @@ export default function FileExplorerPage() {
     })),
   })
 
-  // Derive gitMap directly from query results (no useState)
-   
-  const gitQueryData = gitQueries.map(q => q.data)
-  const tabGitMap = useMemo(() => {
-    const map = new Map<string, GitInfo>()
-    if (rootGitData?.repoRoot) map.set(rootGitData.repoRoot, rootGitData)
-    for (const d of gitQueryData) {
-      if (d?.repoRoot) map.set(d.repoRoot, d)
-    }
-    return map
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rootGitData, ...gitQueryData])
+  // Not memoized: the number of nested projects changes between renders, and React skips
+  // the new ones when a dependency list grows.
+  const tabGitMap = new Map<string, GitInfo>()
+  for (const info of [rootGitData, ...gitQueries.map((q) => q.data)]) {
+    if (info?.repoRoot) tabGitMap.set(info.repoRoot, info)
+  }
 
   const toggleExpand = useCallback(async (node: TreeEntry) => {
     if (!activeFolder) return
@@ -443,8 +437,8 @@ export default function FileExplorerPage() {
   // global resize cursor here to avoid leaving it stuck.
   useEffect(() => () => { if (leftDraggingRef.current) document.body.style.cursor = '' }, [])
 
-  // ── Derived state (must be above early returns for Rules of Hooks) ──
-  const rootGitInfo = useMemo(() => {
+  // ── Derived state ──
+  const rootGitInfo = (() => {
     if (!activeFolder) return null
     if (tabGitMap.has(activeFolder.rootPath)) return tabGitMap.get(activeFolder.rootPath)!
     let best: GitInfo | null = null
@@ -454,11 +448,7 @@ export default function FileExplorerPage() {
       }
     }
     return best
-    // The memo only reads activeFolder.rootPath (and its null-ness, which
-    // rootPath being present implies); depending on the whole activeFolder
-    // object would recompute on unrelated tab-field changes with no effect.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tabGitMap, activeFolder?.rootPath])
+  })()
 
   // ── Render ──
   // A disabled app is a setting, not a network failure: say so and link to Apps.

@@ -3111,7 +3111,7 @@ function FileExplorerPage() {
 		if (treeData?.entries) treeData.entries.forEach(walk);
 		return [...found];
 	}, [treeData]);
-	const gitQueryData = useQueries({ queries: discoveredRoots.map((p) => ({
+	const gitQueries = useQueries({ queries: discoveredRoots.map((p) => ({
 		queryKey: [
 			"file-explorer",
 			"git-status",
@@ -3120,13 +3120,9 @@ function FileExplorerPage() {
 		queryFn: () => fileExplorerApi.gitStatus(p),
 		staleTime: 3e4,
 		enabled: !!activeFolder
-	})) }).map((q) => q.data);
-	const tabGitMap = useMemo(() => {
-		const map = /* @__PURE__ */ new Map();
-		if (rootGitData?.repoRoot) map.set(rootGitData.repoRoot, rootGitData);
-		for (const d of gitQueryData) if (d?.repoRoot) map.set(d.repoRoot, d);
-		return map;
-	}, [rootGitData, ...gitQueryData]);
+	})) });
+	const tabGitMap = /* @__PURE__ */ new Map();
+	for (const info of [rootGitData, ...gitQueries.map((q) => q.data)]) if (info?.repoRoot) tabGitMap.set(info.repoRoot, info);
 	const toggleExpand = useCallback(async (node) => {
 		if (!activeFolder) return;
 		const wasOpen = !!activeFolder.expanded[node.path];
@@ -3409,7 +3405,7 @@ function FileExplorerPage() {
 	useEffect(() => () => {
 		if (leftDraggingRef.current) document.body.style.cursor = "";
 	}, []);
-	const rootGitInfo = useMemo(() => {
+	const rootGitInfo = (() => {
 		if (!activeFolder) return null;
 		if (tabGitMap.has(activeFolder.rootPath)) return tabGitMap.get(activeFolder.rootPath);
 		let best = null;
@@ -3417,7 +3413,7 @@ function FileExplorerPage() {
 			if (!best || root.length > best.repoRoot.length) best = info;
 		}
 		return best;
-	}, [tabGitMap, activeFolder?.rootPath]);
+	})();
 	const appDisabled = healthError?.status === 403 && apiErrorCode(healthError) === "app_not_enabled";
 	const healthBanner = healthError && (appDisabled ? /* @__PURE__ */ jsx(ErrorNotice, {
 		variant: "block",

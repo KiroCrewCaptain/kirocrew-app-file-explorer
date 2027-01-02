@@ -762,6 +762,32 @@ describe('FileExplorerPage git status', () => {
     await waitFor(() => expect(fileExplorerApi.gitStatus).toHaveBeenCalledWith('/home/user/vendor/lib'))
   })
 
+  it.each(['parent', 'nested'])('shows a nested project\'s mark and note when the %s answer comes first', async (first) => {
+    let listFolder: (v: { entries: TreeEntry[] }) => void = () => {}
+    const answer: Record<string, (v: GitInfo) => void> = {}
+    vi.mocked(fileExplorerApi.tree).mockImplementation(() => new Promise((resolve) => { listFolder = resolve }))
+    vi.mocked(fileExplorerApi.gitStatus).mockImplementation((p: string) => new Promise((resolve) => { answer[p] = resolve }))
+    const row = () => screen.findByRole('button', { name: 'app modified changes inside submodules not checked' })
+    const answerParent = async () => {
+      answer[ROOT]({ repoRoot: ROOT, branch: 'parent-branch', statuses: {} })
+      await screen.findByText('parent-branch')
+    }
+    renderPage()
+    await waitFor(() => expect(answer[ROOT]).toBeDefined())
+    // The nested projects are known only once the folder is listed.
+    if (first === 'parent') await answerParent()
+    listFolder({
+      entries: [{ name: 'app', path: '/home/user/app', type: 'dir', isGitRoot: true, children: [] }],
+    })
+    await waitFor(() => expect(answer['/home/user/app']).toBeDefined())
+    answer['/home/user/app']({
+      repoRoot: '/home/user/app', branch: 'main', statuses: { 'a.ts': 'M' }, submodules_unchecked: true,
+    })
+    await row()
+    if (first === 'nested') await answerParent()
+    await row()
+  })
+
   it('falls back to the enclosing repo when the open folder is not itself a root', async () => {
     const sub = '/home/user/project/sub'
     seedSaved({ folderTabs: [{ id: 'ft-s', rootPath: sub, label: '', expanded: { [sub]: true } }] })

@@ -198,6 +198,89 @@ class TestTheGatewaysReads(unittest.TestCase):
         self.assertIn("filter.x.clean", result["status_error"])
         self.assertFalse(marker.exists())
 
+    def test_a_submodules_filter_does_not_run(self) -> None:
+        repo, marker, command, git = self._repo()
+        nested = repo / "sub"
+        subprocess.run(["git", "clone", "-q", str(repo), str(nested)], check=True)
+        subprocess.run([*git, "add", "sub"], check=True, capture_output=True)
+        subprocess.run([*git, "commit", "-qm", "nested"], check=True)
+        subprocess.run(["git", "-C", str(nested), "config", "filter.x.clean", command], check=True)
+        (nested / ".gitattributes").write_text("* filter=x\n", encoding="utf-8")
+        stamp = (nested / "readme.txt").stat().st_mtime + 10
+        os.utime(nested / "readme.txt", (stamp, stamp))
+        (repo / "new.txt").write_text("x", encoding="utf-8")
+        self._status_runs_it(git, marker)
+        result = self.server._git_status(repo)
+        self.assertEqual(result["statuses"], {"new.txt": "??"}, result)
+        self.assertIs(result["submodules_unchecked"], True)
+        self.assertFalse(marker.exists())
+
+    def test_a_partial_clones_remote_does_not_run(self) -> None:
+        repo, marker, command, git = self._repo()
+        for key, value in (
+            ("core.repositoryformatversion", "1"),
+            ("extensions.partialClone", "origin"),
+            ("remote.origin.promisor", "true"),
+            ("remote.origin.url", self.root.as_posix()),
+            ("remote.origin.uploadpack", command),
+        ):
+            subprocess.run([*git, "config", key, value], check=True)
+        tree = subprocess.run(
+            [*git, "rev-parse", "HEAD^{tree}"], check=True, capture_output=True, text=True
+        ).stdout.strip()
+        stored = repo / ".git" / "objects" / tree[:2] / tree[2:]
+        stored.chmod(0o644)
+        stored.unlink()
+        (repo / "readme.txt").write_text("changed\n", encoding="utf-8")
+        subprocess.run([*git, "add", "readme.txt"], check=True)
+        marker.unlink(missing_ok=True)
+        self._status_runs_it(git, marker)
+        result = self.server._git_status(repo)
+        self.assertEqual(result["statuses"], {}, result)
+        self.assertTrue(result["status_error"])
+        self.assertFalse(marker.exists())
+
+    def test_the_hosts_checks_fetch_nothing_either(self) -> None:
+        """With the environment ``main`` sets. A sparse index makes a listing read a tree."""
+        repo, marker, command, git = self._repo()
+        for name in ("keep", "gone"):
+            (repo / name).mkdir()
+            (repo / name / "a.txt").write_text(name, encoding="utf-8")
+        subprocess.run([*git, "add", "keep", "gone"], check=True)
+        subprocess.run([*git, "commit", "-qm", "folders"], check=True)
+        sparse = subprocess.run(
+            [*git, "sparse-checkout", "set", "--cone", "--sparse-index", "keep"],
+            capture_output=True,
+            check=False,
+        )
+        if sparse.returncode != 0:
+            self.skipTest("this git has no sparse index")
+        for key, value in (
+            ("core.repositoryformatversion", "1"),
+            ("extensions.partialClone", "origin"),
+            ("remote.origin.promisor", "true"),
+            ("remote.origin.url", self.root.as_posix()),
+            ("remote.origin.uploadpack", command),
+        ):
+            subprocess.run([*git, "config", key, value], check=True)
+        tree = subprocess.run(
+            [*git, "rev-parse", "HEAD:gone"], check=True, capture_output=True, text=True
+        ).stdout.strip()
+        stored = repo / ".git" / "objects" / tree[:2] / tree[2:]
+        stored.chmod(0o644)
+        stored.unlink()
+        try:
+            self.server.run_sandboxed([*git, "ls-files"], capture_output=True, check=False)
+        except self.server.SandboxUnavailableError as exc:
+            self.skipTest(f"no sandbox backend here: {exc}")
+        if not marker.exists():
+            self.skipTest("the host sandbox ran no command or hid its write from the test")
+        marker.unlink()
+        with patch.dict(os.environ, self.server.GIT_ENV_PINS):
+            result = self.server._git_status(repo)
+        self.assertTrue(result["status_error"], result)
+        self.assertFalse(marker.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

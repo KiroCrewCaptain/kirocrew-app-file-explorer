@@ -44,7 +44,9 @@
     "click_to_edit_path": "Clicca per modificare il percorso",
     "folder_path": "Percorso della cartella",
     "path_to_folder": "/percorso/della/cartella",
-    "refresh_folder": "Aggiorna cartella"
+    "refresh_folder": "Aggiorna cartella",
+    "git_not_checked": "stato git non verificato",
+    "git_submodules_not_checked": "modifiche nei sottomoduli non verificate"
   },
   "searchPanel": {
     "capped": "(limitato)",

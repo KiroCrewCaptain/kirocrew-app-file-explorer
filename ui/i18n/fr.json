@@ -44,7 +44,9 @@
     "click_to_edit_path": "Cliquer pour modifier le chemin",
     "folder_path": "Chemin du dossier",
     "path_to_folder": "/path/to/folder",
-    "refresh_folder": "Actualiser le dossier"
+    "refresh_folder": "Actualiser le dossier",
+    "git_not_checked": "état git non vérifié",
+    "git_submodules_not_checked": "modifications dans les sous-modules non vérifiées"
   },
   "searchPanel": {
     "capped": "(tronqué)",

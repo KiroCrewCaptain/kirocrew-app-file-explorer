@@ -8,6 +8,7 @@ import { fileExplorerApi } from './api'
 import { ErrorNotice } from '@kirocrew/app-sdk/ui'
 import type { TreeEntry, GitInfo } from './types'
 
+import { gitNotice } from './gitNotice'
 import { i18nT } from './i18n'
 function gitBadge(code: string | null) {
   if (!code) return null
@@ -52,6 +53,7 @@ export default function TreeNode({ node, depth, expanded, toggleExpand, selected
   const isSelected = selectedPath === node.path
 
   let gitCode: string | null = null
+  let notice: string | null = null
   if (gitMap && gitMap.size > 0) {
     let bestRoot = ''
     let rel = ''
@@ -65,6 +67,7 @@ export default function TreeNode({ node, depth, expanded, toggleExpand, selected
       const statuses = info?.statuses || {}
       if (rel === '') {
         if (Object.keys(statuses).length > 0) gitCode = 'M'
+        notice = gitNotice(info)
       } else {
         // git keys are repo-relative with `/`; a Windows gateway prints `\`.
         if (backslashIsSeparator(node.path)) rel = rel.replace(/\\/g, '/')
@@ -124,6 +127,7 @@ export default function TreeNode({ node, depth, expanded, toggleExpand, selected
             content, so `text-overflow` never has an overflow to work with. */}
         <span className="mc-fe-tree-name min-w-0">{node.name}</span>
         {gitBadge(gitCode)}
+        {notice && <> <span className="mc-fe-git-notice">{notice}</span></>}
       </div>
       {isDir && isOpen && Array.isArray(children) && children.map((c) => (
         <TreeNode

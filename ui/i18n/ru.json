@@ -44,7 +44,9 @@
     "click_to_edit_path": "Нажмите, чтобы изменить путь",
     "folder_path": "Путь к папке",
     "path_to_folder": "/path/to/folder",
-    "refresh_folder": "Обновить папку"
+    "refresh_folder": "Обновить папку",
+    "git_not_checked": "статус git не проверен",
+    "git_submodules_not_checked": "изменения внутри подмодулей не проверены"
   },
   "searchPanel": {
     "capped": "(усечено)",

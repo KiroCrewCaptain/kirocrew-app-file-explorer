@@ -108,6 +108,8 @@ export default function TreeNode({ node, depth, expanded, toggleExpand, selected
       <div
         className={'mc-fe-tree-row' + (isSelected ? ' is-selected' : '')}
         style={{ paddingLeft: 6 + depth * 14 }}
+        // A narrow row cuts the notice short; hovering the row shows all of it.
+        title={notice ?? undefined}
         onClick={() => isDir ? toggleExpand(node) : onSelect(node)}
         onContextMenu={(e) => { if (onContextMenu) onContextMenu(e, node) }}
         role="button"

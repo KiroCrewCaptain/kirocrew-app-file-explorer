@@ -58,7 +58,9 @@ export const FE_CSS = `
 .mc-fe-tree-row { display:flex; align-items:center; padding:2px 8px 2px 6px; cursor:pointer; user-select:none; line-height:18px; height:22px; white-space:nowrap; overflow:hidden; }
 .mc-fe-tree-row:hover { background:color-mix(in srgb, var(--text) 7%, transparent); }
 .mc-fe-tree-row.is-selected { background:color-mix(in srgb, var(--accent) 22%, transparent); color:var(--text); }
+.mc-fe-tree-row > svg { flex-shrink:0; }
 .mc-fe-tree-name { font-size:12px; overflow:hidden; text-overflow:ellipsis; }
+.mc-fe-tree-row .mc-fe-git-notice { flex-shrink:100000; min-width:12px; overflow:hidden; text-overflow:ellipsis; }
 .mc-fe-viewer-bar { display:flex; align-items:center; justify-content:space-between; padding:6px 10px; gap:10px; border-bottom:1px solid var(--border); background:var(--bg); flex-shrink:0; }
 .mc-fe-viewer-title { display:flex; align-items:center; gap:4px; min-width:0; overflow:hidden; }
 .mc-fe-viewer-filename { font-size:14px; font-weight:600; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }

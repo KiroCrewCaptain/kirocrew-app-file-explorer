@@ -231,6 +231,8 @@ describe('TreeNode', () => {
       <TreeNode node={dirNode} depth={0} expanded={{}} toggleExpand={vi.fn()} selectedPath="" onSelect={vi.fn()} gitMap={gitMap} />,
     )
     expect(screen.getByRole('button', { name: 'src modified changes inside submodules not checked' })).toBeInTheDocument()
+    // The row may cut the words short; its tooltip keeps them whole.
+    expect(screen.getByTitle('changes inside submodules not checked')).toHaveAttribute('role', 'button')
   })
 
   it('tells assistive tech whether a folder row is open, and gives a file row no expanded state', () => {

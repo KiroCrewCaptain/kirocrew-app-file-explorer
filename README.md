@@ -218,12 +218,27 @@ places it can reach, and does not open it. Open the file from another program,
 or use a copy of it.
 
 **There are no git marks.**
-The folder is not a git project, git is not installed on the Kiro Crew computer,
-or that computer cannot run git in Kiro Crew's safety sandbox. A project whose own
-git settings name a filter program, which git would run on its files (Git LFS set
-up for that project alone, for example), gets no marks either. In each case the
-marks and the branch name simply do not appear; the page shows no message about
-it. Everything else still works.
+The folder is not a git project, or the Kiro Crew computer cannot run git in Kiro
+Crew's safety sandbox. In both cases the page shows no message about it.
+
+**It says “git status not checked”.**
+Files could not read the project's git status, so a file with no mark may still have
+changes. Either git is not installed on the Kiro Crew computer, or git failed or took
+too long, or the project is one of these:
+
+- Its own git settings name a filter program, which git would run on its files (Git
+  LFS set up for that project alone, for example).
+- It is a partial clone, and git needs a part that was not downloaded. Files does not
+  download it.
+
+Opening, browsing and searching files still work.
+
+**It says “changes inside submodules not checked”.**
+One of the project's submodules names a filter program, or a hook that Files
+cannot turn off, in its own git settings, or could not be checked. Files then
+does not look for changed files inside the submodules. All other marks and the
+branch name still show. Git LFS set up for your whole account, as `git lfs
+install` does, does not cause this.
 
 **A file shows “truncated” or “Binary file”.**
 It is larger than 4 MB, or it is not text or a picture. Choose **⋯ → Download** to

@@ -16,7 +16,7 @@
 
 import type { AppApi } from '@kirocrew/app-sdk'
 import { API_BASE } from './constants'
-import type { TreeEntry, FileMeta, SearchResult } from './types'
+import type { TreeEntry, FileMeta, GitInfo, SearchResult } from './types'
 
 let bound: AppApi | null = null
 
@@ -98,7 +98,7 @@ export const fileExplorerApi = {
   },
 
   gitStatus: (path: string) =>
-    get<{ repoRoot: string; branch?: string; statuses: Record<string, string> } | null>(`${API_BASE}/git-status?path=${encodeURIComponent(path)}`),
+    get<GitInfo | null>(`${API_BASE}/git-status?path=${encodeURIComponent(path)}`),
 
   // `path` is the backend's RESOLVED spelling (symlinks followed, `~` expanded):
   // the one its tree nodes carry, so a caller that keys state by path must use

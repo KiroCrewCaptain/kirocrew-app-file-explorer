@@ -44,7 +44,9 @@
     "click_to_edit_path": "クリックしてパスを編集",
     "folder_path": "フォルダーパス",
     "path_to_folder": "/パス/フォルダー",
-    "refresh_folder": "フォルダーを更新"
+    "refresh_folder": "フォルダーを更新",
+    "git_not_checked": "git の状態は未確認",
+    "git_submodules_not_checked": "サブモジュール内の変更は未確認"
   },
   "searchPanel": {
     "capped": "（上限あり）",

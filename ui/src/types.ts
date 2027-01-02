@@ -38,6 +38,10 @@ export interface GitInfo {
   repoRoot: string
   branch?: string
   statuses: Record<string, string>
+  /** Why there are no marks, when git status did not run or failed. */
+  status_error?: string
+  /** The marks leave out changes inside submodules. */
+  submodules_unchecked?: boolean
 }
 
 export interface SearchResult {

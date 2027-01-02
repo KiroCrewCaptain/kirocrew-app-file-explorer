@@ -159,7 +159,8 @@ GIT_TIMEOUT_SEC = int(os.environ.get("FE_GIT_TIMEOUT_SEC", 5))
 
 #: The dashboard Git panel's pins, on every git call: the browsed repository's fsmonitor
 #: and hooks folder are switched off and no global attributes file is read. The hooks
-#: its config names and its filter drivers are handled in :func:`_git_status`.
+#: its config names and its filter drivers are handled in :func:`_git_status`, those of its
+#: submodules in :func:`_submodule_args`.
 GIT_CONFIG_PINS = (
     "-c",
     "core.fsmonitor=",
@@ -170,6 +171,17 @@ GIT_CONFIG_PINS = (
     "-c",
     f"core.attributesFile={os.devnull}",
 )
+
+#: The environment of every git call. No -c reaches the system attributes file, which
+#: GIT_ATTR_NOSYSTEM makes git skip. In a partial clone, git fetches an object it lacks
+#: with the programs the repository's remote names; a browse fetches nothing. The empty
+#: protocol list says so to a git older than 2.45, which ignores GIT_NO_LAZY_FETCH.
+#: :func:`main` also sets them for this whole process: the host's filter check takes no
+#: environment, and its git starts from the process's.
+GIT_ENV_PINS = {"GIT_ATTR_NOSYSTEM": "1", "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
+
+#: The most submodules one status checks, the host's own bound for its hook listing.
+MAX_SUBMODULES = 256
 
 # Allow-list of root paths (resolved). Anything outside is denied.
 #
@@ -894,12 +906,86 @@ def _git_repo_root(p: Path) -> Path | None:
     return None
 
 
+def _submodule_args(repo: str, pins: list[str], env: dict[str, str]) -> list[str]:
+    """What keeps ``git status`` in *repo* from running a submodule's filter driver.
+
+    ``status`` starts a child git in each checked-out submodule, and in each of theirs.
+    That child reads the submodule's own config, so a filter driver named there would
+    run, and neither *pins* nor the host's check of *repo* reaches it. ``[]`` when no
+    submodule's config names one: status then runs as it always did. Otherwise, or when
+    a submodule cannot be checked, ``--ignore-submodules=dirty``: git starts no child,
+    so a submodule still shows a new commit but not the changed files inside it. A hook a
+    submodule names counts only when *pins* does not turn it off: the host's listing does
+    not follow a submodule whose work tree is set to another folder.
+
+    A driver from the user's own global or system config (``git lfs install``) is not
+    the submodule's and does not count, as for *repo* itself.
+    """
+    skip_contents = ["--ignore-submodules=dirty"]
+
+    def git(folder: str, *args: str) -> bytes:
+        # A submodule is opened as the child git opens it, not by searching upwards.
+        git_dir = [] if folder == repo else ["--git-dir=.git"]
+        proc = run_sandboxed(
+            ["git", "-C", folder, *git_dir, *pins, *args],
+            env=env,
+            capture_output=True,
+            timeout=GIT_TIMEOUT_SEC,
+            check=True,
+        )
+        return proc.stdout
+
+    try:
+        seen: set[str] = set()
+        pending = [repo]
+        while pending:
+            folder = pending.pop()
+            if folder != repo:
+                listed = git(
+                    folder, "config", "--includes", "--show-scope", "--name-only", "-z", "--list"
+                )
+                fields = listed.split(b"\0")
+                for scope, key in zip(fields[0::2], fields[1::2]):
+                    if scope in (b"system", b"global", b"command"):
+                        continue
+                    if re.fullmatch(rb"filter\..*\.(clean|smudge|process)", key, re.DOTALL):
+                        return skip_contents
+                    hook = re.fullmatch(rb"hook\.(.*)\.[^.]+", key, re.DOTALL)
+                    if hook and f"hook.{os.fsdecode(hook[1])}.enabled=false" not in pins:
+                        return skip_contents
+            # ":/" lists the whole work tree even when core.worktree puts its root
+            # above this folder.
+            index = git(
+                folder, "--no-literal-pathspecs", "ls-files", "-s", "-z", "--full-name", "--", ":/"
+            )
+            links = [
+                entry.partition(b"\t")[2]
+                for entry in index.split(b"\0")
+                if entry.startswith(b"160000 ")
+            ]
+            if not links:
+                continue
+            top = os.fsdecode(git(folder, "rev-parse", "--show-toplevel").removesuffix(b"\n"))
+            for link in links:
+                nested = os.path.join(top, os.fsdecode(link))
+                real = os.path.realpath(nested)
+                if real in seen or not os.path.lexists(os.path.join(nested, ".git")):
+                    continue
+                if len(seen) >= MAX_SUBMODULES:
+                    return skip_contents
+                seen.add(real)
+                pending.append(nested)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        # ValueError: a name that is not UTF-8, which Windows cannot decode.
+        return skip_contents
+    return []
+
+
 def _git_status(repo_root: Path) -> dict:
     """Return ``{branch, statuses}`` for a git repo."""
     out: dict = {"repoRoot": str(repo_root), "branch": "", "statuses": {}}
     repo = str(repo_root)
-    # No -c reaches the system attributes file; GIT_ATTR_NOSYSTEM makes git skip it.
-    env = {**os.environ, "GIT_ATTR_NOSYSTEM": "1"}
+    env = {**os.environ, **GIT_ENV_PINS}
     try:
         hooks = git_hook_disable_args(repo, env)
         # ``status`` runs a content filter driver the repository's own config defines,
@@ -912,7 +998,12 @@ def _git_status(repo_root: Path) -> dict:
     if reason:
         out["status_error"] = f"git not run: the repository's config check answered {reason!r}"
         return out
-    git = ["git", "-C", repo, *GIT_CONFIG_PINS, *hooks]
+    pins = [*GIT_CONFIG_PINS, *hooks]
+    git = ["git", "-C", repo, *pins]
+    submodule_args = _submodule_args(repo, pins, env)
+    if submodule_args:
+        # The page says so: a submodule with no mark may still hold changes.
+        out["submodules_unchecked"] = True
     try:
         # The host's sandbox, scrubbed environment and cgroup DoS ceiling.
         branch = run_sandboxed(
@@ -934,7 +1025,7 @@ def _git_status(repo_root: Path) -> dict:
         out["branch_error"] = str(exc)
     try:
         proc = run_sandboxed(
-            [*git, "status", "--porcelain=1", "-z"],
+            [*git, "status", "--porcelain=1", "-z", *submodule_args],
             env=env,
             capture_output=True,
             text=True,
@@ -1667,6 +1758,7 @@ class _Server(ThreadingHTTPServer):
 def main() -> int:
     # No platform boot here: the backend SDK resolves the platform context its
     # sandbox and audit names read on first use.
+    os.environ.update(GIT_ENV_PINS)
     server = _Server(("127.0.0.1", PORT), FileExplorerHandler)
     logger.info(
         "listening on http://127.0.0.1:%d  rg=%s  allowed=%s",

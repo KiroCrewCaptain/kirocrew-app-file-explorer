@@ -212,6 +212,27 @@ describe('TreeNode', () => {
     expect(screen.getByText('index.ts')).toBeInTheDocument()
   })
 
+  it('says on a project row, and only there, that its status was not checked', () => {
+    const gitMap = new Map<string, GitInfo>([
+      ['/home/user/src', { repoRoot: '/home/user/src', statuses: {}, status_error: 'git exit 1' }],
+    ])
+    renderWithQuery(
+      <TreeNode node={dirNode} depth={0} expanded={{ '/home/user/src': true }} toggleExpand={vi.fn()} selectedPath="" onSelect={vi.fn()} gitMap={gitMap} />,
+    )
+    expect(screen.getByRole('button', { name: 'src git status not checked' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'index.ts' })).toBeInTheDocument()
+  })
+
+  it('keeps the notice on a project row that has a mark', () => {
+    const gitMap = new Map<string, GitInfo>([
+      ['/home/user/src', { repoRoot: '/home/user/src', statuses: { 'a.ts': 'M' }, submodules_unchecked: true }],
+    ])
+    renderWithQuery(
+      <TreeNode node={dirNode} depth={0} expanded={{}} toggleExpand={vi.fn()} selectedPath="" onSelect={vi.fn()} gitMap={gitMap} />,
+    )
+    expect(screen.getByRole('button', { name: 'src modified changes inside submodules not checked' })).toBeInTheDocument()
+  })
+
   it('tells assistive tech whether a folder row is open, and gives a file row no expanded state', () => {
     const closed = renderWithQuery(
       <TreeNode node={dirNode} depth={0} expanded={{}} toggleExpand={vi.fn()} selectedPath="" onSelect={vi.fn()} gitMap={new Map()} />,
@@ -432,6 +453,23 @@ describe('PathBar', () => {
     )
     expect(screen.getByText('feat/cool')).toBeInTheDocument()
     expect(screen.getByText('1')).toBeInTheDocument() // change count
+  })
+
+  it.each([
+    [{ status_error: 'git exit 1' }, 'git status not checked'],
+    [{ branch: 'main', submodules_unchecked: true }, 'changes inside submodules not checked'],
+  ])('says so when marks may be missing (%j)', (info, text) => {
+    renderWithQuery(
+      <PathBar rootPath="/r" gitInfo={{ repoRoot: '/r', statuses: {}, ...info }} onChangeRoot={vi.fn()} onNavigate={vi.fn()} onRefresh={vi.fn()} />,
+    )
+    expect(screen.getByText(text)).toBeInTheDocument()
+  })
+
+  it('says nothing when the status was checked', () => {
+    renderWithQuery(
+      <PathBar rootPath="/r" gitInfo={{ repoRoot: '/r', branch: 'main', statuses: {} }} onChangeRoot={vi.fn()} onNavigate={vi.fn()} onRefresh={vi.fn()} />,
+    )
+    expect(screen.queryByText(/not checked/)).toBeNull()
   })
 
   it('enters edit mode on click and shows input', async () => {

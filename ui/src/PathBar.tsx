@@ -8,6 +8,7 @@ import { crumbLabel, parentChain } from './utils'
 import { useDebouncedValue } from './hooks'
 import type { GitInfo, TreeEntry } from './types'
 
+import { gitNotice } from './gitNotice'
 import { i18nT } from './i18n'
 import { usePointerMotion } from './lib/usePointerMotion'
 interface PathBarProps {
@@ -141,6 +142,7 @@ export default function PathBar({ rootPath, gitInfo, onChangeRoot, onNavigate, o
             )}
           </span>
         )}
+        {gitNotice(gitInfo) && <span className="mc-fe-git-notice">{gitNotice(gitInfo)}</span>}
         <button
           type="button"
           className="mc-fe-iconbtn"

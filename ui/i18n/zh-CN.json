@@ -44,7 +44,9 @@
     "click_to_edit_path": "点击编辑路径",
     "folder_path": "文件夹路径",
     "path_to_folder": "/path/to/folder",
-    "refresh_folder": "刷新文件夹"
+    "refresh_folder": "刷新文件夹",
+    "git_not_checked": "未检查 git 状态",
+    "git_submodules_not_checked": "未检查子模块内的改动"
   },
   "searchPanel": {
     "capped": "（已截断）",

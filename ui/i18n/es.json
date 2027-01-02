@@ -44,7 +44,9 @@
     "click_to_edit_path": "Clic para editar la ruta",
     "folder_path": "Ruta de la carpeta",
     "path_to_folder": "/path/to/folder",
-    "refresh_folder": "Actualizar carpeta"
+    "refresh_folder": "Actualizar carpeta",
+    "git_not_checked": "estado de git no comprobado",
+    "git_submodules_not_checked": "cambios dentro de los submódulos no comprobados"
   },
   "searchPanel": {
     "capped": "(limitado)",

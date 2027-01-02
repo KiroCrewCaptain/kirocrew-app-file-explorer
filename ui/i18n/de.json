@@ -44,7 +44,9 @@
     "click_to_edit_path": "Klicken, um den Pfad zu bearbeiten",
     "folder_path": "Ordnerpfad",
     "path_to_folder": "/pfad/zum/ordner",
-    "refresh_folder": "Ordner aktualisieren"
+    "refresh_folder": "Ordner aktualisieren",
+    "git_not_checked": "Git-Status nicht geprüft",
+    "git_submodules_not_checked": "Änderungen in Submodulen nicht geprüft"
   },
   "searchPanel": {
     "capped": "(begrenzt)",

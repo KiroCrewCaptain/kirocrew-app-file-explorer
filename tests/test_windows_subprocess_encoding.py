@@ -25,6 +25,7 @@ def no_git_config_named(monkeypatch):
     """Stand in for the host's git hook names and filter checks: none named."""
     monkeypatch.setattr(server, "git_hook_disable_args", lambda cwd, env: [])
     monkeypatch.setattr(server, "checkout_filter_reason", lambda repo: "")
+    monkeypatch.setattr(server, "_submodule_args", lambda repo, pins, env: [])
 
 
 @pytest.fixture

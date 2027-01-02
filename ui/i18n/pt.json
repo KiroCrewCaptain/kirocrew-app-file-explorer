@@ -44,7 +44,9 @@
     "click_to_edit_path": "Clique para editar o caminho",
     "folder_path": "Caminho da pasta",
     "path_to_folder": "/path/to/folder",
-    "refresh_folder": "Atualizar pasta"
+    "refresh_folder": "Atualizar pasta",
+    "git_not_checked": "status do git não verificado",
+    "git_submodules_not_checked": "alterações dentro dos submódulos não verificadas"
   },
   "searchPanel": {
     "capped": "(limitado)",

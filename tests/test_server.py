@@ -522,6 +522,11 @@ class TestFileHelpers:
 
 
 class TestGitStatus:
+    @pytest.fixture(autouse=True)
+    def no_submodules(self, monkeypatch):
+        """The two calls alone: the submodule check has real repositories below."""
+        monkeypatch.setattr(server, "_submodule_args", lambda repo, pins, env: [])
+
     def test_git_repo_root_found(self, tmp_tree):
         root = server._git_repo_root(tmp_tree / "subdir")
         assert root == tmp_tree
@@ -607,7 +612,10 @@ class TestGitStatus:
             [*prefix, "rev-parse", "--abbrev-ref", "HEAD"],
             [*prefix, "status", "--porcelain=1", "-z"],
         ]
-        assert [c.kwargs["env"]["GIT_ATTR_NOSYSTEM"] for c in calls] == ["1", "1"]
+        for call in calls:
+            env = call.kwargs["env"]
+            assert env["GIT_ATTR_NOSYSTEM"] == env["GIT_NO_LAZY_FETCH"] == "1"
+            assert env["GIT_ALLOW_PROTOCOL"] == ""
 
     @pytest.mark.parametrize(
         "check, error",
@@ -698,6 +706,311 @@ class TestGitStatusOfARepositorysOwnConfig:
         assert result["statuses"] == {"new.txt": "??"}
         assert result["branch"]
         assert not marker.exists()
+
+
+def _new_repo(path):
+    path.mkdir(parents=True)
+    _git(path, "init", "-q")
+    (path / "file.txt").write_text("hi\n", encoding="utf-8")
+    _git(path, "add", "file.txt")
+    _git(path, "commit", "-qm", "init")
+    return path
+
+
+def _add_nested(outer, name="sub"):
+    """A repository inside *outer*, recorded in its index."""
+    nested = _new_repo(outer / name)
+    _git(outer, "add", name)
+    _git(outer, "commit", "-qm", "nested")
+    return nested
+
+
+def _add_submodule(outer, source):
+    _git(outer, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(source), "sub")
+    _git(outer, "commit", "-qm", "submodule")
+    return outer / "sub"
+
+
+def _bind_filter(repo):
+    """Send the repo's file through filter x, and make status hash the file again."""
+    (repo / ".gitattributes").write_text("* filter=x\n", encoding="utf-8")
+    stamp = (repo / "file.txt").stat().st_mtime + 10
+    os.utime(repo / "file.txt", (stamp, stamp))
+
+
+def _names_clean(outer, tmp_path, command):
+    nested = _add_nested(outer)
+    _git(nested, "config", "filter.x.clean", command)
+    return nested
+
+
+def _names_process(outer, tmp_path, command):
+    nested = _add_nested(outer)
+    _git(nested, "config", "filter.x.process", command)
+    return nested
+
+
+def _names_it_in_an_include(outer, tmp_path, command):
+    nested = _add_nested(outer)
+    included = tmp_path / "included.cfg"
+    _git(nested, "config", "--file", str(included), "filter.x.clean", command)
+    _git(nested, "config", "include.path", included.as_posix())
+    return nested
+
+
+def _names_it_for_the_worktree(outer, tmp_path, command):
+    nested = _add_nested(outer)
+    _git(nested, "config", "extensions.worktreeConfig", "true")
+    _git(nested, "config", "--worktree", "filter.x.clean", command)
+    return nested
+
+
+def _names_it_in_a_submodule(outer, tmp_path, command):
+    nested = _add_submodule(outer, _new_repo(tmp_path / "source"))
+    _git(nested, "config", "filter.x.clean", command)
+    return nested
+
+
+def _names_it_two_levels_down(outer, tmp_path, command):
+    middle = _new_repo(outer / "sub")
+    nested = _add_nested(middle, "inner")
+    _git(outer, "add", "sub")
+    _git(outer, "commit", "-qm", "nested")
+    _git(nested, "config", "filter.x.clean", command)
+    return nested
+
+
+def _names_it_under_another_work_tree(outer, tmp_path, command):
+    middle = _add_nested(outer)
+    nested = _new_repo(tmp_path / "elsewhere" / "inner")
+    _git(middle, "config", "core.worktree", nested.parent.as_posix())
+    subprocess.run(
+        ["git", "--git-dir", str(middle / ".git"), "add", "inner"],
+        cwd=nested.parent,
+        check=True,
+        capture_output=True,
+    )
+    _git(nested, "config", "filter.x.clean", command)
+    return nested
+
+
+def _lacks_an_object(repo, source, command):
+    """A partial clone without its HEAD tree, whose remote names *command*."""
+    for key, value in (
+        ("core.repositoryformatversion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.url", source.as_posix()),
+        ("remote.origin.uploadpack", command),
+    ):
+        _git(repo, "config", key, value)
+    tree = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD^{tree}"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    stored = repo / ".git" / "objects" / tree[:2] / tree[2:]
+    stored.chmod(0o644)
+    stored.unlink()
+    # A staged change drops the tree from the index's cache, so status reads it.
+    (repo / "file.txt").write_text("changed\n", encoding="utf-8")
+    _git(repo, "add", "file.txt")
+
+
+class TestGitStatusRunsNothingARepositoryNames:
+    """Real git, with the sandbox stood in. Each case first shows that a plain
+    ``git status`` runs the program, then that the app's does not."""
+
+    @pytest.fixture(autouse=True)
+    def real_git(self, marker_repo, monkeypatch):
+        monkeypatch.setattr(server, "run_sandboxed", _real_git)
+
+    def _plain_status_runs_it(self, repo, marker):
+        subprocess.run(["git", "-C", str(repo), "status"], capture_output=True, check=False)
+        assert marker.exists(), "control: this git did not run the program"
+        marker.unlink()
+
+    @pytest.mark.parametrize(
+        "layout",
+        [
+            _names_clean,
+            _names_process,
+            _names_it_in_an_include,
+            _names_it_for_the_worktree,
+            _names_it_in_a_submodule,
+            _names_it_two_levels_down,
+            _names_it_under_another_work_tree,
+        ],
+    )
+    def test_a_submodules_filter(self, marker_repo, tmp_path, layout):
+        _, marker, command = marker_repo
+        outer = _new_repo(tmp_path / "outer")
+        nested = layout(outer, tmp_path, command)
+        _bind_filter(nested)
+        (outer / "file.txt").write_text("changed\n", encoding="utf-8")
+        (outer / "new.txt").write_text("x", encoding="utf-8")
+        self._plain_status_runs_it(outer, marker)
+        result = server._git_status(outer)
+        assert not marker.exists()
+        assert result["statuses"] == {"file.txt": "M", "new.txt": "??"}
+        assert result["branch"]
+        assert result["submodules_unchecked"] is True
+        assert "status_error" not in result
+
+    def test_a_skipped_submodule_still_shows_its_new_commit(self, marker_repo, tmp_path):
+        _, marker, command = marker_repo
+        outer = _new_repo(tmp_path / "outer")
+        nested = _names_clean(outer, tmp_path, command)
+        _git(nested, "commit", "-q", "--allow-empty", "-m", "next")
+        _bind_filter(nested)
+        self._plain_status_runs_it(outer, marker)
+        result = server._git_status(outer)
+        assert not marker.exists()
+        assert result["statuses"] == {"sub": "M"}
+        assert result["submodules_unchecked"] is True
+
+    @pytest.mark.parametrize("nested", [False, True])
+    def test_the_remote_of_a_partial_clone(self, marker_repo, tmp_path, nested):
+        source, marker, command = marker_repo
+        outer = _new_repo(tmp_path / "outer")
+        _lacks_an_object(_add_nested(outer) if nested else outer, source, command)
+        marker.unlink(missing_ok=True)
+        self._plain_status_runs_it(outer, marker)
+        result = server._git_status(outer)
+        assert not marker.exists()
+        assert result["branch"]
+        # No marks, and the answer says why.
+        assert result["statuses"] == {}
+        assert result["status_error"]
+        # Browsing and reading do not need the object.
+        with patch.object(server, "ALLOWED_ROOTS", [tmp_path.resolve()]):
+            assert server._safe_path(str(outer / "file.txt")).read_bytes()
+            entries, _ = server._list_dir(outer)
+            assert "file.txt" in [entry["name"] for entry in entries]
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            OSError("no git"),
+            subprocess.TimeoutExpired("git", 5),
+            UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
+            None,
+        ],
+    )
+    def test_a_submodule_that_cannot_be_checked(self, tmp_path, monkeypatch, failure):
+        outer = _new_repo(tmp_path / "outer")
+        _add_nested(outer)
+        (outer / "new.txt").write_text("x", encoding="utf-8")
+        calls = []
+
+        def run(argv, **kwargs):
+            if "config" in argv:
+                if failure:
+                    raise failure
+                return subprocess.run(["git", "no-such-command"], **kwargs)
+            calls.append(argv)
+            return _real_git(argv, **kwargs)
+
+        monkeypatch.setattr(server, "run_sandboxed", run)
+        result = server._git_status(outer)
+        assert calls[-1][-1] == "--ignore-submodules=dirty"
+        assert result["statuses"] == {"new.txt": "??"}
+        assert result["submodules_unchecked"] is True
+
+    @pytest.mark.parametrize("name", ["x", "a.b=c\u00e9"])
+    @pytest.mark.parametrize("setting", ["command", "event"])
+    def test_a_submodules_named_hook_the_pins_miss(self, tmp_path, name, setting):
+        """Git 2.54 and later run these; the answer does not depend on this git."""
+        outer = _new_repo(tmp_path / "outer")
+        nested = _add_nested(outer)
+        _git(nested, "config", f"hook.{name}.{setting}", "true")
+        env = {**os.environ, **server.GIT_ENV_PINS}
+        skip = ["--ignore-submodules=dirty"]
+        assert server._submodule_args(str(outer), [], env) == skip
+        _git(nested, "config", "--rename-section", f"hook.{name}", "hook.y")
+        listed = ["-c", "hook.y.enabled=false"]
+        assert server._submodule_args(str(outer), listed, env) == []
+
+    def test_more_submodules_than_the_bound(self, tmp_path, monkeypatch):
+        outer = _new_repo(tmp_path / "outer")
+        _add_nested(outer, "one")
+        _add_nested(outer, "two")
+        assert "submodules_unchecked" not in server._git_status(outer)
+        monkeypatch.setattr(server, "MAX_SUBMODULES", 1)
+        assert server._git_status(outer)["submodules_unchecked"] is True
+
+
+class TestGitStatusKeepsEveryMark:
+    """What an ordinary project showed before, it still shows, with no notice."""
+
+    @pytest.fixture(autouse=True)
+    def real_git(self, marker_repo, monkeypatch):
+        monkeypatch.setattr(server, "run_sandboxed", _real_git)
+
+    def _assert_marks(self, repo, statuses):
+        result = server._git_status(repo)
+        assert result["statuses"] == statuses
+        assert result["branch"]
+        assert "status_error" not in result
+        assert "submodules_unchecked" not in result
+
+    def _change(self, repo):
+        (repo / "file.txt").write_text("changed\n", encoding="utf-8")
+        (repo / "new.txt").write_text("x", encoding="utf-8")
+
+    def test_an_ordinary_repository(self, tmp_path):
+        repo = _new_repo(tmp_path / "plain")
+        self._change(repo)
+        self._assert_marks(repo, {"file.txt": "M", "new.txt": "??"})
+
+    @pytest.mark.parametrize("change", ["edit", "untracked", "commit", "none"])
+    def test_a_submodule(self, tmp_path, change):
+        outer = _new_repo(tmp_path / "outer")
+        nested = _add_submodule(outer, _new_repo(tmp_path / "source"))
+        self._change(outer)
+        if change == "edit":
+            (nested / "file.txt").write_text("changed\n", encoding="utf-8")
+        elif change == "untracked":
+            (nested / "new.txt").write_text("x", encoding="utf-8")
+        elif change == "commit":
+            _git(nested, "commit", "-q", "--allow-empty", "-m", "next")
+        expected = {"file.txt": "M", "new.txt": "??"}
+        if change != "none":
+            expected["sub"] = "M"
+        self._assert_marks(outer, expected)
+
+    def test_a_submodule_the_project_says_to_ignore(self, tmp_path):
+        outer = _new_repo(tmp_path / "outer")
+        nested = _add_submodule(outer, _new_repo(tmp_path / "source"))
+        _git(outer, "config", "submodule.sub.ignore", "all")
+        self._change(nested)
+        self._assert_marks(outer, {})
+
+    def test_a_filter_from_the_users_own_config(self, tmp_path, monkeypatch):
+        """As ``git lfs install`` writes it: it runs, in the project and its submodule."""
+        user_config = tmp_path / "user.cfg"
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(user_config))
+        _git(tmp_path, "config", "--file", str(user_config), "filter.x.clean", "cat")
+        outer = _new_repo(tmp_path / "outer")
+        nested = _add_submodule(outer, _new_repo(tmp_path / "source"))
+        for repo in (outer, nested):
+            _bind_filter(repo)
+            self._change(repo)
+        self._assert_marks(
+            outer, {".gitattributes": "??", "file.txt": "M", "new.txt": "??", "sub": "M"}
+        )
+
+    @pytest.mark.parametrize("partial", [False, True])
+    def test_a_clone(self, tmp_path, partial):
+        source = _new_repo(tmp_path / "source")
+        _git(source, "config", "uploadpack.allowFilter", "true")
+        only = ["--filter=blob:none"] if partial else []
+        _git(tmp_path, "clone", "-q", *only, source.as_uri(), "copy")
+        copy = tmp_path / "copy"
+        self._change(copy)
+        _git(copy, "mv", "file.txt", "moved.txt")
+        self._assert_marks(copy, {"moved.txt": "RM", "new.txt": "??"})
 
 
 class TestSearch:
@@ -1561,6 +1874,9 @@ def test_main_binds_and_serves_with_no_platform_boot_of_its_own(monkeypatch):
 
     monkeypatch.setattr(server, "_Server", _FakeServer)
 
-    assert server.main() == 0
+    with patch.dict(os.environ):
+        assert server.main() == 0
+        # The host's own git calls start from this process's environment.
+        assert {name: os.environ.get(name) for name in server.GIT_ENV_PINS} == server.GIT_ENV_PINS
     assert calls == ["bind", "serve"]
     assert not hasattr(server, "_boot_host_platform")

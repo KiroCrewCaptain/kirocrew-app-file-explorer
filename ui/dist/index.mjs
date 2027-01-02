@@ -749,6 +749,7 @@ var FE_CSS = `
 .mc-fe-pathbar-input:focus { border-color:var(--accent); }
 .mc-fe-branch { display:inline-flex; align-items:center; gap:4px; padding:3px 7px; font-size:11px; background:color-mix(in srgb, var(--accent) 14%, transparent); color:var(--accent); border-radius:10px; font-family:var(--mono, ui-monospace, monospace); flex-shrink:0; }
 .mc-fe-branch-count { color:var(--warn); }
+.mc-fe-git-notice { color:var(--warn); font-size:11px; margin-left:4px; flex-shrink:0; }
 .mc-fe-breadcrumbs { display:flex; flex:1; align-items:center; gap:1px; font-size:13px; color:var(--muted); cursor:text; overflow-x:auto; scrollbar-width:none; padding:5px 8px; border-radius:6px; border:1px solid var(--border); min-width:0; background:var(--card); }
 .mc-fe-breadcrumbs::-webkit-scrollbar { display:none; }
 .mc-fe-breadcrumbs:hover { border-color:var(--muted); }
@@ -1003,7 +1004,9 @@ var CATALOGS = {
 			"click_to_edit_path": "পাথ সম্পাদনা করতে ক্লিক করুন",
 			"folder_path": "ফোল্ডার পাথ",
 			"path_to_folder": "/path/to/folder",
-			"refresh_folder": "ফোল্ডার রিফ্রেশ করো"
+			"refresh_folder": "ফোল্ডার রিফ্রেশ করো",
+			"git_not_checked": "git অবস্থা যাচাই করা হয়নি",
+			"git_submodules_not_checked": "সাবমডিউলের ভেতরের পরিবর্তন যাচাই করা হয়নি"
 		},
 		searchPanel: {
 			"capped": "(সীমিত)",
@@ -1089,7 +1092,9 @@ var CATALOGS = {
 			"click_to_edit_path": "Klicken, um den Pfad zu bearbeiten",
 			"folder_path": "Ordnerpfad",
 			"path_to_folder": "/pfad/zum/ordner",
-			"refresh_folder": "Ordner aktualisieren"
+			"refresh_folder": "Ordner aktualisieren",
+			"git_not_checked": "Git-Status nicht geprüft",
+			"git_submodules_not_checked": "Änderungen in Submodulen nicht geprüft"
 		},
 		searchPanel: {
 			"capped": "(begrenzt)",
@@ -1175,7 +1180,9 @@ var CATALOGS = {
 			"click_to_edit_path": "Click to edit path",
 			"folder_path": "Folder path",
 			"path_to_folder": "/path/to/folder",
-			"refresh_folder": "Refresh folder"
+			"refresh_folder": "Refresh folder",
+			"git_not_checked": "git status not checked",
+			"git_submodules_not_checked": "changes inside submodules not checked"
 		},
 		searchPanel: {
 			"close_esc": "Close (Esc)",
@@ -1261,7 +1268,9 @@ var CATALOGS = {
 			"click_to_edit_path": "Clic para editar la ruta",
 			"folder_path": "Ruta de la carpeta",
 			"path_to_folder": "/path/to/folder",
-			"refresh_folder": "Actualizar carpeta"
+			"refresh_folder": "Actualizar carpeta",
+			"git_not_checked": "estado de git no comprobado",
+			"git_submodules_not_checked": "cambios dentro de los submódulos no comprobados"
 		},
 		searchPanel: {
 			"capped": "(limitado)",
@@ -1348,7 +1357,9 @@ var CATALOGS = {
 			"click_to_edit_path": "Cliquer pour modifier le chemin",
 			"folder_path": "Chemin du dossier",
 			"path_to_folder": "/path/to/folder",
-			"refresh_folder": "Actualiser le dossier"
+			"refresh_folder": "Actualiser le dossier",
+			"git_not_checked": "état git non vérifié",
+			"git_submodules_not_checked": "modifications dans les sous-modules non vérifiées"
 		},
 		searchPanel: {
 			"capped": "(tronqué)",
@@ -1435,7 +1446,9 @@ var CATALOGS = {
 			"click_to_edit_path": "पथ संपादित करने के लिए क्लिक करें",
 			"folder_path": "फ़ोल्डर पथ",
 			"path_to_folder": "/path/to/folder",
-			"refresh_folder": "फ़ोल्डर रीफ़्रेश करो"
+			"refresh_folder": "फ़ोल्डर रीफ़्रेश करो",
+			"git_not_checked": "git स्थिति जाँची नहीं गई",
+			"git_submodules_not_checked": "सबमॉड्यूल के अंदर के बदलाव जाँचे नहीं गए"
 		},
 		searchPanel: {
 			"capped": "(सीमित)",
@@ -1521,7 +1534,9 @@ var CATALOGS = {
 			"click_to_edit_path": "Clicca per modificare il percorso",
 			"folder_path": "Percorso della cartella",
 			"path_to_folder": "/percorso/della/cartella",
-			"refresh_folder": "Aggiorna cartella"
+			"refresh_folder": "Aggiorna cartella",
+			"git_not_checked": "stato git non verificato",
+			"git_submodules_not_checked": "modifiche nei sottomoduli non verificate"
 		},
 		searchPanel: {
 			"capped": "(limitato)",
@@ -1608,7 +1623,9 @@ var CATALOGS = {
 			"click_to_edit_path": "クリックしてパスを編集",
 			"folder_path": "フォルダーパス",
 			"path_to_folder": "/パス/フォルダー",
-			"refresh_folder": "フォルダーを更新"
+			"refresh_folder": "フォルダーを更新",
+			"git_not_checked": "git の状態は未確認",
+			"git_submodules_not_checked": "サブモジュール内の変更は未確認"
 		},
 		searchPanel: {
 			"capped": "（上限あり）",
@@ -1693,7 +1710,9 @@ var CATALOGS = {
 			"click_to_edit_path": "클릭해서 경로 편집",
 			"folder_path": "폴더 경로",
 			"path_to_folder": "/path/to/folder",
-			"refresh_folder": "폴더 새로 고침"
+			"refresh_folder": "폴더 새로 고침",
+			"git_not_checked": "git 상태를 확인하지 않음",
+			"git_submodules_not_checked": "서브모듈 안의 변경 사항을 확인하지 않음"
 		},
 		searchPanel: {
 			"capped": "(상한 도달)",
@@ -1778,7 +1797,9 @@ var CATALOGS = {
 			"click_to_edit_path": "Clique para editar o caminho",
 			"folder_path": "Caminho da pasta",
 			"path_to_folder": "/path/to/folder",
-			"refresh_folder": "Atualizar pasta"
+			"refresh_folder": "Atualizar pasta",
+			"git_not_checked": "status do git não verificado",
+			"git_submodules_not_checked": "alterações dentro dos submódulos não verificadas"
 		},
 		searchPanel: {
 			"capped": "(limitado)",
@@ -1865,7 +1886,9 @@ var CATALOGS = {
 			"click_to_edit_path": "Нажмите, чтобы изменить путь",
 			"folder_path": "Путь к папке",
 			"path_to_folder": "/path/to/folder",
-			"refresh_folder": "Обновить папку"
+			"refresh_folder": "Обновить папку",
+			"git_not_checked": "статус git не проверен",
+			"git_submodules_not_checked": "изменения внутри подмодулей не проверены"
 		},
 		searchPanel: {
 			"capped": "(усечено)",
@@ -1953,7 +1976,9 @@ var CATALOGS = {
 			"click_to_edit_path": "点击编辑路径",
 			"folder_path": "文件夹路径",
 			"path_to_folder": "/path/to/folder",
-			"refresh_folder": "刷新文件夹"
+			"refresh_folder": "刷新文件夹",
+			"git_not_checked": "未检查 git 状态",
+			"git_submodules_not_checked": "未检查子模块内的改动"
 		},
 		searchPanel: {
 			"capped": "（已截断）",
@@ -2205,6 +2230,13 @@ function useDebouncedValue(value, ms) {
 	}, [value, ms]);
 	return debounced;
 }
+// src/gitNotice.ts
+/** What to say where marks may be missing, so that no mark does not read as no change. */
+function gitNotice(info) {
+	if (info?.status_error) return i18nT("pathBar.git_not_checked");
+	if (info?.submodules_unchecked) return i18nT("pathBar.git_submodules_not_checked");
+	return null;
+}
 // src/lib/usePointerMotion.ts
 /**
 * Tell real pointer motion apart from the hover events a browser fires under a
@@ -2452,6 +2484,10 @@ function PathBar({ rootPath, gitInfo, onChangeRoot, onNavigate, onRefresh }) {
 						})
 					]
 				}),
+				gitNotice(gitInfo) && /* @__PURE__ */ jsx("span", {
+					className: "mc-fe-git-notice",
+					children: gitNotice(gitInfo)
+				}),
 				/* @__PURE__ */ jsx("button", {
 					type: "button",
 					className: "mc-fe-iconbtn",
@@ -2520,6 +2556,7 @@ function TreeNode({ node, depth, expanded, toggleExpand, selectedPath, onSelect,
 	const isOpen = expanded[node.path];
 	const isSelected = selectedPath === node.path;
 	let gitCode = null;
+	let notice = null;
 	if (gitMap && gitMap.size > 0) {
 		let bestRoot = "";
 		let rel = "";
@@ -2531,9 +2568,11 @@ function TreeNode({ node, depth, expanded, toggleExpand, selectedPath, onSelect,
 			}
 		}
 		if (bestRoot) {
-			const statuses = gitMap.get(bestRoot)?.statuses || {};
+			const info = gitMap.get(bestRoot);
+			const statuses = info?.statuses || {};
 			if (rel === "") {
 				if (Object.keys(statuses).length > 0) gitCode = "M";
+				notice = gitNotice(info);
 			} else {
 				if (backslashIsSeparator(node.path)) rel = rel.replace(/\\/g, "/");
 				const folded = rel.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/") + "/").find((k) => statuses[k]);
@@ -2608,7 +2647,11 @@ function TreeNode({ node, depth, expanded, toggleExpand, selectedPath, onSelect,
 					className: "mc-fe-tree-name min-w-0",
 					children: node.name
 				}),
-				gitBadge(gitCode)
+				gitBadge(gitCode),
+				notice && /* @__PURE__ */ jsxs(Fragment$1, { children: [" ", /* @__PURE__ */ jsx("span", {
+					className: "mc-fe-git-notice",
+					children: notice
+				})] })
 			]
 		}),
 		isDir && isOpen && Array.isArray(children) && children.map((c) => /* @__PURE__ */ jsx(TreeNode, {
